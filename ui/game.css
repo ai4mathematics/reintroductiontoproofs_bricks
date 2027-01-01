@@ -1,3 +1,4 @@
+@import './theorem-picker.css';
 :root {
   color-scheme: light dark;
   font-family: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
@@ -331,7 +332,10 @@ body { margin:0; }
 .brick-game .name-piece:focus-within, .brick-game .name-piece:hover { border-color:var(--leaf); }
 .brick-game .name-piece .tactic-trigger { min-width:0; }
 .brick-game .name-piece button.piece { border:0; box-shadow:none; background:transparent; padding:.35rem .5rem; }
-.brick-game .name-piece button.piece:hover { text-decoration:underline; text-underline-offset:.2em; }
+.brick-game .brick-face:has(button.piece:enabled) { cursor:pointer; }
+.brick-game .brick-face label { cursor:default; }
+.brick-game .brick-face input { cursor:text; }
+.brick-game .name-piece:has(button.piece:enabled):active { box-shadow:inset 0 1px 0 var(--block-lip); }
 .brick-game select.argument.name-choice {
   min-width:0; width:calc(var(--name-width) + 2rem); max-width:100%;
   border-color:var(--block-lip); color:var(--block-ink); text-align:center;
@@ -443,3 +447,83 @@ body { margin:0; }
 .brick-game .palette-entry:has(.compose-step[open]) { grid-column:1/-1; }
 .brick-game .term-mode { grid-column:1/-1; font-size:.81rem; padding:.28rem .5rem; color:var(--leaf); }
 .brick-game[data-simple-terms="true"] .compose-step { display:none; }
+
+/* Choosing a subterm changes the simp scope, without editing the proof. */
+.brick-game button.simp-subterm {
+  padding:0 .08em; margin:0 -.08em; vertical-align:baseline;
+  color:inherit; font:inherit; white-space:pre-wrap; background:transparent;
+  border:0; border-radius:.2em; text-decoration:underline dotted var(--leaf);
+  text-underline-offset:.18em;
+}
+.brick-game button.simp-subterm:is(:hover,:focus-visible) { background:var(--pale-leaf); }
+.brick-game button.simp-subterm[aria-pressed="true"] {
+  color:var(--panel); background:var(--leaf); text-decoration:none;
+}
+.brick-game .simp-piece:has(.simp-location) { flex-wrap:wrap; }
+.brick-game .simp-piece:has(.simp-location) .rewrite-destination { flex:1 1 auto; }
+.brick-game .simp-piece select.simp-location { max-width:100%; }
+
+/* Keep the selected proof on the brick at narrow palette widths. */
+.brick-game .name-piece.fact-piece { flex-wrap:wrap; gap:.32rem; }
+.brick-game .fact-piece .theorem-trigger { flex:1 1 auto; }
+/* An application has one rule and a separate, live destination. */
+.brick-game .name-piece.apply-piece { flex-wrap:wrap; width:100%; gap:.32rem; }
+.brick-game .apply-controls { display:flex; flex:1 1 11rem; min-width:0; max-width:100%; gap:.35rem; align-items:center; flex-wrap:wrap; }
+.brick-game .apply-controls .apply-rule { flex:1 1 8rem; min-width:0; text-overflow:ellipsis; }
+.brick-game .apply-controls .apply-location { max-width:8rem; }
+.brick-game .step-block:has(.apply-controls) { width:100%; }
+.brick-game .applying-forward > .application-choices { display:none; }
+@media (pointer:coarse) {
+  .brick-game .apply-controls select { min-height:44px; }
+}
+
+/* Optional course walkthroughs. Only the requested action is highlighted. */
+.brick-game .guided-hint { margin:0; }
+.brick-game .guided-hint .hint-body { margin-top:.16rem; }
+.brick-game .guided-hint button.operation-toggle {
+  display:flex; align-items:center; gap:.45rem; width:100%; border:0; border-top:1px solid var(--hint-line);
+  border-radius:0; color:inherit; margin-top:.6rem; background:transparent; padding:.5rem 0 .05rem; font-weight:600;
+}
+.brick-game .operation-toggle::before {
+  content:''; width:.4rem; height:.4rem; border:solid currentColor; border-width:0 1.5px 1.5px 0;
+  transform:rotate(-45deg); margin-inline:.14rem;
+}
+.brick-game .operation-toggle[aria-expanded=true]::before { transform:rotate(45deg); }
+.brick-game .operation-guide { margin-top:.4rem; }
+.brick-game .operation-heading { display:flex; align-items:center; justify-content:space-between; gap:.4rem; }
+.brick-game[data-simple-terms="true"] .operation-guide .advanced-help { display:none; }
+.brick-game .operation-heading button.locate-operation { margin-inline-start:auto; font-size:.81rem; padding:.15rem .52rem; background:var(--panel); color:var(--leaf); }
+.brick-game .operation-guide ol { margin:.24rem 0 0; padding-inline-start:1.4rem; }
+.brick-game .operation-guide li + li { margin-block-start:.24rem; }
+.brick-game .operation-target { outline:2px solid var(--hint-line); outline-offset:4px; border-radius:.4rem; }
+.brick-game .palette-entry.operation-target { background:var(--hint-bg); box-shadow:0 0 0 4px var(--hint-bg); }
+@media (pointer:coarse) { .brick-game .guided-hint button.operation-toggle, .brick-game .operation-heading button.locate-operation { min-height:44px; } }
+
+/* Keep a fixed argument visible when the Lean preview is hidden. */
+.brick-game .piece-operand { display:none; }
+.brick-game[data-brick-display="blocks"] .piece-operand { display:inline; margin-inline-start:.4rem; font-size:.82rem; font-weight:400; }
+
+.brick-game .witness-select { display:flex; gap:.4rem; align-items:center; min-width:0; max-width:100%; font-size:.84rem; }
+.brick-game .witness-select select { min-width:0; }
+.brick-game .witness-type { flex:none; }
+.brick-game .witness-fields label:has(input) { flex-wrap:wrap; }
+.brick-game .witness-fields label input { flex:1 1 5rem; }
+
+/* Editable names for cases, conjunctions and existential hypotheses. */
+.brick-game .pattern-piece { width:100%; gap:.35rem; flex-wrap:wrap; }
+.brick-game .pattern-input { min-width:0; flex:1 1 10rem; display:grid; gap:.32rem; font-size:.84rem; }
+.brick-game .pattern-input :is(label,.pattern-names) { display:flex; flex-wrap:wrap; align-items:center; gap:.32rem; min-width:0; }
+.brick-game .pattern-input :is(select,input) {
+  min-width:0; max-width:100%; padding:.33rem .4rem; background:var(--panel); color:var(--ink);
+  border:1px solid var(--block-lip); border-radius:.4rem; font:.86rem ui-monospace,monospace;
+}
+.brick-game .pattern-input :is(select,.pattern-test) { flex:1 1 6rem; text-overflow:ellipsis; }
+.brick-game .pattern-input .pattern-name { width:4.2em; flex:1 1 4.2em; }
+.brick-game .pattern-input .pattern-error { color:var(--failure); }
+.brick-game .pattern-input [hidden] { display:none; }
+.brick-game .pattern-input button { justify-self:end; }
+.brick-game .palette-entry:has(.pattern-input) { grid-column:1/-1; }
+.brick-game .step-block:has(.pattern-input) { width:100%; }
+@media (pointer:coarse) {
+  .brick-game .pattern-input :is(select,input,button) { min-height:44px; font-size:1rem; }
+}

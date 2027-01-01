@@ -41,26 +41,43 @@ function relation(type) {
   return eq && !logical;
 }
 
-function locationsFor(local) {
+// Course setup is available in the full reference. Keep live hypotheses and
+// introduced variables in the proof panel, including renamed ones.
+export function practiceContext(level,context=[]) {
+  if (!level?.referenceBindings) return context;
+  const setup=new Set(level.referenceBindings);
+  // Lean wraps long binder types after the colon. Filter complete
+  // declarations, not physical lines that might leak parts of a theorem.
+  const declarations=context.join('\n').replace(/\n[ \t]+/gu,' ').split('\n').filter(Boolean);
+  return declarations.filter(row=>{
+    const name=row.split(/\s+:\s+/u,1)[0].trim();
+    return !setup.has(name) && !/^inst✝/u.test(name);
+  });
+}
+
+function locationsFor(local,heads=[]) {
   const props=new Set([...local].filter(([,type])=>type==='Prop').map(([name])=>name));
   const predicates=new Set([...local].filter(([,type])=>/→\s*Prop$/u.test(type)).map(([name])=>name));
   const locations=new Map();
   for (const [name,type] of local) {
-    const head=type.split(/\s+/u)[0];
-    if (props.has(type) || predicates.has(head) || /[=↔∧∨≠≤≥<>∣∈¬∀∃]|^(?:True|False)$/u.test(type)) {
+    // An implication ending in a proposition is a fact too. Functions
+    // returning data (such as Nat → Nat) must not become destinations.
+    const conclusion=type.split(/\s*→\s*/u).at(-1);
+    const head=conclusion.split(/\s+/u)[0];
+    if (props.has(conclusion) || predicates.has(head) || heads.includes(head) || /[=↔∧∨≠≤≥<>∣∈∉⊆⊊¬∀∃]|^(?:True|False)$/u.test(type)) {
       locations.set(name,type);
     }
   }
   return locations;
 }
 
-export function hypothesisLocations(context=[]) {
-  return locationsFor(bindings(context));
+export function hypothesisLocations(context=[],level) {
+  return locationsFor(bindings(practiceContext(level,context)),level?.propositionHeads);
 }
 
 export function rewriteScope(level, context=[], presets=[]) {
   const local=bindings(context);
-  const locations=locationsFor(local);
+  const locations=hypothesisLocations(context,level);
   const rules=new Set();
   const add=name=>{
     rules.add('rw ['+name+']');

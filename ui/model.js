@@ -1,4 +1,6 @@
+import {parseFocusedSimp} from './focused-simp.js';
 // Keep the Lean tactic body as the interchange format for both editors.
+import {words} from './lean-words.js';
 import { canonicalRewritePreset, rewriteRules, occurrenceOf, atOccurrence } from './rewrite-direction.js';
 const occurrenceSyntax = /^rewrite \(occs := \.pos \[([1-9]\d*)\]\) (\[[^\r\n]+\](?: at [^\r\n]+)?)$/u;
 
@@ -26,8 +28,8 @@ export function builtInStep(block, argument = choices(block)[0]?.value ?? '', fr
     if (!argument.trim()) return null;
     if (free ? /[\n\r\u2028\u2029]/u.test(argument) : !options.some(option => option.value === argument)) return null;
   }
-  const source = block.argumentKind==='location' && argument==='⊢'
-    ? 'simp' : block.code.split('{arg}').join(argument);
+  const source = block.argumentKind==='location' && argument==='⊢' ? 'simp'
+    : parseFocusedSimp(block,argument) ? argument : block.code.split('{arg}').join(argument);
   const text = free ? source : canonicalRewritePreset(source);
   return { kind: 'brick', id: block.id, argument, text, ...(free ? {free: true} : {}) };
 }
@@ -100,6 +102,10 @@ export function blocksFromSource(source, blocks) {
     if (!step) {
       const end = source.indexOf('\n', offset);
       const line = source.slice(offset, end < 0 ? source.length : end);
+      if (line.startsWith('conv ')) {
+        const simp=templates.find(b=>parseFocusedSimp(b,line));
+        if (simp) step=builtInStep(simp,line,true);
+      }
       if (occurrenceOf(line)) {
         for (const block of blocks) {
           step = rewriteStep(block,line);
@@ -129,11 +135,25 @@ export function newDraft() {
   return { mode: 'blocks', steps: [], source: '', helpCount: 0, passed: false };
 }
 
+// Restrict the upgrade to single-witness commands from the old palette.
+// A complete constructor application with a proof argument is different.
+function upgradeWitness(source,blocks) {
+  if (!blocks.some(b=>b.argumentKind==='witness' && b.code==='use {arg}')) return source;
+  return source.replace(/^([ \t]*)apply Exists\.intro (.+)$/gmu,(line,space,arg)=>
+    words(arg).length===1 ? space+'use '+arg : line);
+}
+
 export function restoreDraft(saved, level) {
   const draft = newDraft();
   if (!saved || typeof saved.source !== 'string') return draft;
-  const update = source => level.draftUpdates && Object.hasOwn(level.draftUpdates, source)
-    ? level.draftUpdates[source] : level.migrateDraft?.(source) ?? source;
+  const update = source => {
+    // An older course migration may be indexed by either spelling.
+    const upgraded=upgradeWitness(source,level.blocks);
+    const key=level.draftUpdates && Object.hasOwn(level.draftUpdates,source) ? source : upgraded;
+    if (level.draftUpdates && Object.hasOwn(level.draftUpdates,key))
+      return upgradeWitness(level.draftUpdates[key],level.blocks);
+    return level.migrateDraft?.(upgraded) ?? upgraded;
+  };
   draft.source = saved.passed === true && level.completedDraftUpdates && Object.hasOwn(level.completedDraftUpdates, saved.source)
     ? level.completedDraftUpdates[saved.source] : update(saved.source);
   draft.mode = ['code', 'lines'].includes(saved.mode) ? saved.mode : 'blocks';
@@ -142,7 +162,7 @@ export function restoreDraft(saved, level) {
     draft.savedProofs = [...new Set(saved.savedProofs.filter(p => typeof p === 'string' && p.trim()).map(update))];
   }
   draft.story = draft.passed && Boolean(level.storyAxiom) && saved.story === true;
-  draft.helpCount = !level.ringPractice && Number.isSafeInteger(saved.helpCount) && saved.helpCount > 0 ? saved.helpCount : 0;
+  draft.helpCount = !level.guidedPractice && Number.isSafeInteger(saved.helpCount) && saved.helpCount > 0 ? saved.helpCount : 0;
   draft.steps = blocksFromSource(draft.source, level.blocks);
   if (Array.isArray(saved.steps)) {
     const steps = saved.steps.map(step => restoreStep(step, level.blocks, true));
@@ -161,8 +181,9 @@ function restoreStep(saved, blocks, allowFree) {
     return { kind: 'custom', name: saved.name, parts, text: saved.text };
   }
   if (allowFree) {
-    const witness=blocks.find(b=>b.argumentKind==='witness' && saved.text.startsWith(b.code.split('{arg}')[0]));
-    if (witness) return builtInStep(witness,saved.text.slice(witness.code.indexOf('{arg}')),true);
+    const text=upgradeWitness(saved.text,blocks);
+    const witness=blocks.find(b=>b.argumentKind==='witness' && text.startsWith(b.code.split('{arg}')[0]));
+    if (witness) return builtInStep(witness,text.slice(witness.code.indexOf('{arg}')),true);
   }
   const block = blocks.find(item => item.id === saved.id);
   const rebuilt = block && builtInStep(block, saved.argument, allowFree && saved.free === true);

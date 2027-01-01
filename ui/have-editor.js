@@ -1,7 +1,7 @@
 import {msg} from '../i18n/ui.js';
 import {builtInStep} from './model.js';
 import {bindings,hypothesisLocations} from './rewrite-scope.js';
-import {slotParams,parameterTypes} from './term-types.js';
+import {slotParams,parameterTypes,typeEnvironment} from './term-types.js';
 import {readTerm,value,application,ref,termText} from './term-bricks.js';
 import {createTermComposer} from './term-composer.js';
 
@@ -35,7 +35,7 @@ export function haveStep(block, name, source, value) {
     declaration=name+(value.startsWith(':')?' ':' := ')+value;
   } else {
     if (!identifier.test(source)) return null;
-    // In the product ring, accept two coordinates with or without parentheses.
+    // Accept pairs of coordinates with or without parentheses.
     if (block.pairInput && /^-?\d+\s*[,，]\s*\d+$/u.test(value)) value='('+value.replace('，',',')+')';
     declaration=name+' := '+source+(value?' '+value:'');
   }
@@ -80,7 +80,8 @@ export function createHaveEditor(doc,{block,initial,onPreview,onCommit,level,pro
     return readTerm(arg.slice(arg.indexOf(':=')+2));
   }
   let tree=saved ? asTerm(initial.argument) : null;
-  let compact=block.pairInput && (!tree || tree.kind==='ref' ||
+  const quickMode=block.pairInput || level?.simpleByDefault;
+  let compact=quickMode && (!tree || tree.kind==='ref' ||
     (tree.kind==='app' && tree.fn.kind==='ref' && tree.args.every(a=>a.kind!=='app')));
   let latest=[], settings={};
   const composition=createTermComposer(doc,{
@@ -113,13 +114,21 @@ export function createHaveEditor(doc,{block,initial,onPreview,onCommit,level,pro
   }
   quick.append(line(msg('依据','Fact'),basis),args);
   function showQuick() {
-    const facts=hypothesisLocations(latest);
+    const facts=hypothesisLocations(latest,level);
+    // A course may also offer proved book results. They are sources for
+    // have, not local assumptions until the student binds one.
+    for (const key of block.bookFacts ?? []) {
+      if (facts.has(key)) continue;
+      const type=typeEnvironment(level,latest).get(key);
+      if (type) facts.set(key,type);
+    }
     const selected=tree?.fn?.name || tree?.name || '';
     if (selected && !facts.has(selected) && (!palette || locals.has(selected))) facts.set(selected,locals.get(selected)||'');
     basis.replaceChildren(...['',...facts.keys()].map(key=>{
       const option=doc.createElement('option');
       option.value=key;
-      option.textContent=key||msg('选择假设','Choose a fact');
+      const description=level?.courseLocale==='zh' && block.bookFacts?.includes(key) && level.ruleLabels?.[key];
+      option.textContent=description ? key+' · '+description : key||msg('选择依据','Choose a fact');
       option.title=facts.get(key)||'';
       return option;
     }));
@@ -148,7 +157,7 @@ export function createHaveEditor(doc,{block,initial,onPreview,onCommit,level,pro
         const types=parameterTypes(slots,tree.args);
         fields.forEach((field,i)=>{
           const type=types[i]?.type || '';
-          field.placeholder=type==='R'?msg('数对 (a,b)','Pair (a,b)'):type;
+          field.placeholder=block.pairInput && type==='R'?msg('数对 (a,b)','Pair (a,b)'):type;
           field.title=type;
         });
       }
@@ -159,7 +168,7 @@ export function createHaveEditor(doc,{block,initial,onPreview,onCommit,level,pro
   }
   basis.addEventListener('change',()=>{
     const key=basis.value;
-    const count=slotParams(key,locals.get(key)).length;
+    const count=slotParams(key,locals.get(key) ?? typeEnvironment(level,latest).get(key)).length;
     tree=!key ? null : count ? application(ref(key),Array(count).fill(null)) : ref(key);
     showQuick();
   });
@@ -181,10 +190,10 @@ export function createHaveEditor(doc,{block,initial,onPreview,onCommit,level,pro
     if(!compact) composition.setTerm(tree);
     refresh();
   });
-  if(block.pairInput) node.append(quick,toggle);
+  if(quickMode) node.append(quick,toggle);
   node.append(composition.node);
   // Later lessons can start from an editable compound proof or annotation.
-  if (!block.pairInput) {
+  if (!quickMode && block.args.length) {
     const templates=doc.createElement('select');
     templates.className='have-templates';
     templates.setAttribute('aria-label',msg('载入表达式','Load expression'));
@@ -209,7 +218,7 @@ export function createHaveEditor(doc,{block,initial,onPreview,onCommit,level,pro
     contextKey=key;
     latest=context ?? [];
     settings=options;
-    if (block.pairInput && typeof options.simple==='boolean') {
+    if (quickMode && typeof options.simple==='boolean') {
       toggle.hidden=true;
       const nextMode=options.simple && canSimplify();
       if (compact && !nextMode) composition.setTerm(tree);

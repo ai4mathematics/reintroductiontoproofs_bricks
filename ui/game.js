@@ -1,10 +1,15 @@
+import {createPatternInput,readPattern} from './pattern-input.js';
+import {trackWitnessType} from './witness-types.js';
+import {brickLabel,brickOperand} from './tactic-labels.js';
+import {createMatchCheck,installTheoremPicker} from './theorem-picker.js';
+import {levelReference} from './reference/index.js';
 import { createSolutionBook } from './solution-book.js';
 import { tacticName } from './reference/tactics.js';
 import { availableCustom, blocksFromSource, builtInStep, choices, customParts, rewriteStep, moveStep, restoreDraft, serializeSteps, snapshotDraft } from './model.js';
 import { attachDrag, attachDrop, button, element, paintHints, shell } from './view.js';
 import { errorHint, goalHint, observedGoal } from './stage.js';
 import { createBranchView } from './branch-layout.js';
-import { renderGoalStage } from './goal-view.js';
+import { canIntroduceAll, renderGoalStage } from './goal-view.js';
 import { renderDiagnostics } from './diagnostics.js';
 import { renderLessonReading } from '../i18n/courses/notes.js';
 import { revealReference } from './reference/links.js';
@@ -22,13 +27,15 @@ import { arrangeStudio, revealStep, setupToolTabs } from './layout.js';
 import { canonicalRewritePreset, isRewriteBlock, occurrenceOf, rewriteProbeRule, rewriteMenu } from './rewrite-direction.js';
 import { createRewriteLookup } from './rewrite-choices.js';
 import { createRewriteEditor } from './rewrite-editor.js';
+import {createApplyLocation,splitApplication} from './apply-location.js';
 import {createSimpLocation} from './simp-location.js';
+import {introGroup,introName} from './intro-name.js';
+import {atLocation,bindings,hypothesisLocations} from './rewrite-scope.js';
 import {createIntervalVariable} from './interval-variable.js';
-import {createWitnessEditor} from './witness-editor.js';
 import {createHaveEditor,parseHave} from './have-editor.js';
 import {compositionMode,createComposedStep} from './composed-step.js';
 import { createRuleFilter } from './rule-filter.js';
-import { applicationArgument, applicationOperation, applicationTemplate, createApplicationControl } from './application-choices.js';
+import { applicationArgument, applicationOperation, createApplicationControl } from './application-choices.js';
 import { activeLocale, languageNames, msg, selectLanguage, uiText } from '../i18n/ui.js';
 import { restoreDifficulties, normalizeDifficulty } from './matching-preference.js';
 
@@ -47,6 +54,9 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
   catch { $('[data-save-warning]').hidden = false; }
   if (globalThis.history?.state?.brickLanguageDrafts) saved = globalThis.history.state.brickLanguageDrafts;
   const drafts = new Map(levels.map(level => [level.id, restoreDraft(saved.drafts?.[level.id], level)]));
+  // A course can temporarily omit a world. Preserve its drafts verbatim
+  // without including those levels in the active progress or navigation.
+  const dormant=Object.entries(saved.drafts ?? {}).filter(([id])=>!drafts.has(id));
   const histories = new Map(levels.map(level => [level.id, []]));
   const customs = Array.isArray(saved.customs) ? saved.customs : [];
   const displaySelect = $('[data-brick-display]');
@@ -117,12 +127,14 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
   const lookupMatches = checkRewriteMatches && createRewriteLookup(checkRewriteMatches);
   const ruleFilter = createRuleFilter(checkApplicableRules, renderPalette);
   const filterableRule = block => (isRewriteBlock(block) && !block.selectLocation) || /^simp\s+(?:only\s+)?(?:\[|\{arg\})/u.test(block.code);
-  const ruleOptions = (block, context) => rewriteMenu(block, choices(block), level, root.dataset.difficulty !== 'auto', context);
-  const blockLabel = block => block?.labels?.[activeLocale()] || block?.labels?.en || uiText(block?.label || '');
+  // An explicit operand can be essential (e.g. when expanding x in reverse).
+  const ruleOptions = (block, context) => rewriteMenu(block, choices(block), level,
+    root.dataset.difficulty === 'hard' && !block.selectLocation, context);
+  const filterEnabled = () => root.dataset.matchOnly==='true' && root.dataset.difficulty!=='hard';
   const tacticFor = (block, value = '') => block.code.split('{arg}').join(value);
   const filterSource = source => occurrenceOf(source) ? rewriteProbeRule(source) || source : source;
   function refreshRuleFilter() {
-    if (root.dataset.matchOnly !== 'true') return ruleFilter.update(level,'',[],'off');
+    if (!filterEnabled()) return ruleFilter.update(level,'',[],'off');
     const candidates = [];
     for (const block of level.blocks.filter(filterableRule)) {
       if (!block.code.includes('{arg}')) { candidates.push(canonicalRewritePreset(block.code)); continue; }
@@ -135,6 +147,7 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
       : liveOutcome.ok ? 'closed' : liveOutcome.incomplete ? 'ready' : 'invalid';
     return ruleFilter.update(level,draft.source,[...new Set(candidates.map(filterSource))],status);
   }
+  let simpFocus;
   const paletteMatches = [], rowMatches = [];
   const refreshMatches = [];
   const refreshAddButtons = [];
@@ -195,7 +208,7 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
     lastVisits.set(courseId(level), level.id);
     lastVisits.set(courseId(level) + '/' + level.world, level.id);
     const used = [...drafts].filter(([, d]) => d.source || d.passed || d.helpCount || d.mode !== 'blocks');
-    const data = {current:level.id, drafts:Object.fromEntries(used), customs, brickDisplay:displaySelect.value,
+    const data = {current:level.id, drafts:Object.fromEntries([...dormant,...used]), customs, brickDisplay:displaySelect.value,
       difficulties:Object.fromEntries(difficulties), matchFilters:Object.fromEntries(matchFilters), lastVisits:Object.fromEntries(lastVisits)};
     try {
       localStorage.setItem(storageKey, JSON.stringify(data));
@@ -226,11 +239,89 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
     if (history.length > 60) history.shift();
   }
 
-  function displayHints(hints) {
-    if (hints.length === lastPaintedHints.length && hints.every((hint, i) => ['text','kind','anchor','lang'].every(key => hint[key] === lastPaintedHints[i][key]))) return;
-    lastPaintedHints = hints;
+  // A walkthrough is a view of the live goal. It never supplies arguments,
+  // edits the proof, or changes the student's choice of tactic.
+  let highlighted;
+  function operationTarget(op) {
+    if(op==='branch') return $('[data-branch]');
+    if(op==='undo') return $('[data-undo]:enabled') ??
+      [...root.querySelectorAll('[data-steps] [data-row-action="移除"]')].at(-1);
+    return [...root.querySelectorAll('[data-palette] .palette-entry')]
+      .find(entry=>!entry.hidden && entry.dataset.proofOp===op);
+  }
+  function highlightOperation(operation,locate=false) {
+    highlighted?.classList.remove('operation-target');
+    highlighted=operation ? operationTarget(operation.op) : null;
+    if(!highlighted) return;
+    const inPalette=highlighted.classList.contains('palette-entry');
+    if(inPalette) toolTabs.show('tactics');
+    highlighted.classList.add('operation-target');
+    if(locate) {
+      const field=[...highlighted.querySelectorAll('input:enabled,select:not(.theorem-native):enabled,button:enabled')]
+        .find(control=>!control.closest('[hidden]'));
+      (field ?? highlighted).focus({preventScroll:true});
+      highlighted.scrollIntoView?.({block:'center'});
+    } else if(inPalette) {
+      // Scroll the toolbox only. Keep the written instructions in view.
+      const box=$('#tool-contents');
+      const rect=highlighted.getBoundingClientRect(), bounds=box.getBoundingClientRect();
+      if(rect.top<bounds.top || rect.bottom>bounds.bottom)
+        box.scrollTop+=rect.top-bounds.top-10;
+    }
+  }
+  function operationGuide(operation) {
+    const {op}=operation;
+    let steps=operation.steps;
+    if(op==='branch') steps=[msg('当前是分支预览。在目标选择框中选第一项，先完成当前分支。','This is a preview. Select the first goal to work on the active branch.')];
+    if(op==='undo') steps=[$('[data-undo]').disabled
+      ? msg('在工作区找到要修改的那一步，改好输入后点「应用修改」，或点行末的 × 移除它。','Edit the step and apply the change, or remove it with ×.')
+      : msg('点工作区的「撤销」退回上一步。改好输入后，再点一次积木。','Use Undo in the workspace. Correct the input, then click the block again.')];
+    const guide=element('div','operation-guide');
+    const heading=element('div','operation-heading');
+    const title=op==='undo' ? msg('修改证明','Edit the proof') : op==='branch' ? msg('分支预览','Previewing a branch') :
+      highlighted?.querySelector('.piece-caption')?.textContent;
+    heading.append(element('strong','',title || msg('操作指南','How to play')));
+    if(highlighted) {
+      const link=button(msg('定位','Locate'),msg('定位到操作控件','Locate this control'),'locate-operation');
+      link.addEventListener('click',()=>highlightOperation(operation,true));
+      heading.append(link);
+    }
+    const list=element('ol');
+    if(op==='have' && level.simpleByDefault) list.append(element('li','advanced-help',msg('先在工具箱顶部点「返回简版」。','First choose Simple mode at the top of the toolbox.')));
+    for(const text of steps) list.append(element('li','',text));
+    guide.append(heading,list);
+    return guide;
+  }
+
+  function attachOperation(card,operation) {
+    card.classList.add('guided-hint');
+    card.querySelector('strong').textContent=msg('数学思路','Mathematical idea');
+    const toggle=button(msg('操作指南','How to play'),undefined,'operation-toggle');
+    toggle.setAttribute('aria-expanded','false');
+    card.append(toggle);
+    toggle.addEventListener('click',()=>{
+      const open=toggle.getAttribute('aria-expanded')!=='true';
+      toggle.setAttribute('aria-expanded',String(open));
+      highlightOperation(open ? operation : null);
+      if(open) {
+        card.append(operationGuide(operation));
+        card.scrollIntoView?.({block:'nearest'});
+      } else card.querySelector('.operation-guide')?.remove();
+    });
+  }
+
+  function displayHints(hints,operation) {
+    const same=hints.length===lastPaintedHints.length && hints.every((hint, i) =>
+      ['text','kind','anchor','lang'].every(key => hint[key] === lastPaintedHints[i][key]));
+    if(same && JSON.stringify(operation)===JSON.stringify(lastPaintedHints[0]?.operation)) {
+      if(highlighted && !root.contains(highlighted)) highlightOperation(operation);
+      return;
+    }
+    highlightOperation(null);
+    lastPaintedHints=hints;
     paintHints(root, hints);
     layout.toolHint(hints.some(hint => hint.anchor === 'toolbox'));
+    if(operation) attachOperation($('[data-hint="stage"] .hint-card'),operation);
   }
 
   function dismissHints() {
@@ -289,6 +380,7 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
     cursorOutcome = cursorPosition = requestedOffset = null;
     const interruptedComposition = composing;
     composing = false;
+    if(lastPaintedHints.some(h=>h.operation)) dismissHints();
     draft.mode = mode;
     updateAddress();
     codeEditGroup = false;
@@ -337,6 +429,19 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
     return ready => { hasArguments = ready; paint(); };
   }
 
+  function bindBrickFace(trigger, brick, getStep) {
+    // Bind after the inline fields have been placed. Keep a single click
+    // handler for the button (including keyboard activation) and its frame.
+    const face = trigger.closest('.name-piece, .rewrite-palette-title') ?? trigger;
+    face.classList.add('brick-face');
+    face.addEventListener('click', event => {
+      if (brick.disabled || event.defaultPrevented || event.button > 0) return;
+      const control = event.target.closest('button, input, select, option, textarea, label, a, summary, [contenteditable]');
+      if (control && control !== brick) return;
+      addStep(getStep());
+    });
+  }
+
   function addStep(step, boundary) {
     if (!step || !canAddBrick()) return;
     syncBlocks();
@@ -347,6 +452,40 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
   }
 
   const stackCanvas = $('[data-steps]');
+  const theoremPicker=installTheoremPicker(root,{
+    getLevel:()=>level,
+    getTheorems:()=>levelReference(level,levels,undefined,activeLocale(),resources).theorems,
+    getContext:select=>{
+      const row=select.closest('.step-row');
+      if(!row) return paletteContext() ?? [];
+      const i=Number(row.dataset.stepIndex);
+      return liveOutcome?.stepGoals?.[i]?.[0]?.context ?? (i===0 ? level.context : []) ?? [];
+    },
+    getMatchRequest(select) {
+      if (root.dataset.difficulty!=='easy' || !checkApplicableRules) return null;
+      const rewrite=select.matches('.rewrite-rule-select');
+      if (!rewrite && !select.dataset.theorem) return null;
+      const row=select.closest('.step-row');
+      const index=row ? Number(row.dataset.stepIndex) : draft.steps.length;
+      if (row ? index>0 && !liveOutcome?.stepGoals?.[index]?.length : applicationState()!=='ready') return null;
+      const prefix=row ? serializeSteps(draft.steps.slice(0,index)) : draft.source;
+      const destination=select.closest('.apply-controls,.rewrite-controls')?.querySelector('.rewrite-location')?.value;
+      const block=level.blocks.find(b=>b.id===select.dataset.blockId);
+      if (!rewrite && !block) return null;
+      return {prefix,destination,check:async(values,signal)=>{
+        const commands=values.map(value=>{
+          if (rewrite) return destination ? atLocation(value,destination) : value;
+          const tactic=tacticFor(block,value);
+          return destination && destination!=='⊢' ? tactic+' at '+destination : tactic;
+        });
+        const result=await checkApplicableRules(level,prefix,commands,{signal});
+        if (!result?.available) return null;
+        const valid=new Set(result.applicable);
+        return {matches:values.filter((_,i)=>valid.has(commands[i])),partial:!!result.uncertain?.length};
+      }};
+    },
+    hideTooltip:()=>tooltips.hide(),
+  });
   function paintDropZone() {
     const zone = stackCanvas.querySelector('.drop-zone');
     if (!zone) return;
@@ -407,8 +546,13 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
       node.value = String(value);
       return node;
     };
-    $('[data-game]').replaceChildren(...Array.from(catalog.values(), c => option(c.id, uiText(c.title))));
-    $('[data-game]').value = game.id;
+    const courseMenu = $('[data-game]');
+    if (courseMenu) {
+      const label=courseMenu.closest('label');
+      if (label) label.hidden = catalog.size === 1;
+      courseMenu.replaceChildren(...Array.from(catalog.values(), c => option(c.id, uiText(c.title))));
+      courseMenu.value = game.id;
+    }
     $('[data-world-select]').replaceChildren(...Array.from(game.worlds, ([name, indexes]) => option(name, levels[indexes[0]].worldTitle || name.split(' · ').at(-1))));
     $('[data-world-select]').value = level.world;
     $('[data-level]').replaceChildren(...here.map((i, n) => {
@@ -440,9 +584,9 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
       if (guide) concepts.append(element('p','concept-example',guide.example));
     }
     const task = $('[data-intro]');
-    task.classList.toggle('lesson-task', !!level.ringPractice);
+    task.classList.toggle('lesson-task', !!level.guidedPractice);
     task.textContent = level.intro || '';
-    if (level.ringPractice) task.prepend(element('strong','',msg('本关挑战','Challenge')+'  '));
+    if (level.guidedPractice) task.prepend(element('strong','',msg('本关挑战','Challenge')+'  '));
     $('[data-intro]').hidden = !level.intro || $('[data-lesson-reading]').hasChildNodes();
     const note = $('[data-course-language]');
     const fallback = level.courseFallbackFields || [];
@@ -453,10 +597,10 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
       : mixed ? msg('部分内容为英文', 'Some text is in English') : '';
     $('[data-title]').lang = fallback.includes('title') ? 'en' : level.courseLocale || activeLocale();
     $('[data-intro]').lang = fallback.includes('intro') ? 'en' : level.courseLocale || activeLocale();
-    $('[data-original]').hidden = !level.originalUrl;
-    if (level.originalUrl) $('[data-original]').href = level.originalUrl;
+    if ($('[data-original]')) $('[data-original]').hidden = !level.originalUrl;
+    if (level.originalUrl && $('[data-original]')) $('[data-original]').href = level.originalUrl;
     $('[data-edit-hints]').hidden = !editHints;
-    $('[data-source-notes]').hidden = !level.originalLesson || !showSourceNotes;
+    if ($('[data-source-notes]')) $('[data-source-notes]').hidden = !level.originalLesson || !showSourceNotes;
   }
 
   function goTo(i) {
@@ -476,7 +620,7 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
     root.dataset.difficulty = difficulties.get(level.id);
     root.dataset.matchOnly = String(matchFilters.get(level.id) ?? level.matchOnly ?? false);
     draft = drafts.get(level.id);
-    if (level.ringPractice) draft.helpCount = 0;
+    if (level.guidedPractice) draft.helpCount = 0;
     updateAddress();
     history = histories.get(level.id);
     codeEditGroup = false;
@@ -504,7 +648,7 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
     globalThis.history.replaceState(null, '', url);
   }
 
-  function askArgument(block, previous, label, onConfirm, findOpener) {
+  function askArgument(block, previous, label, onConfirm, findOpener, usedNames) {
     const dialog = element('dialog', 'argument-dialog');
     dialog.setAttribute('aria-label', label);
     const field = element('label', '', label);
@@ -526,6 +670,11 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
       dialog.remove();
     };
     const update = () => {
+      if (usedNames?.has(input.value.trim())) {
+        preview.textContent = msg('这个名字已经在使用，请换一个。','This name is already in use.');
+        apply.disabled = true;
+        return;
+      }
       const step = builtInStep(block, input.value, true);
       preview.textContent = step?.text ?? uiText('请输入一行 Lean 表达式。');
       apply.disabled = !step;
@@ -561,9 +710,30 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
     input.select();
   }
 
-  function argSelect(block, selected, free, onChange, label, fixedMenu) {
+  function witnessSelect(field,block,getState,palette=false) {
+    const label=element('label','witness-select');
+    const name=element('span','witness-type');
+    label.append(name,field);
+    const tracker=trackWitnessType(level,block,getState,checkTerm,caption=>{
+      name.textContent=caption;
+      field.setAttribute('aria-label',caption);
+    });
+    if(palette) {
+      refreshMatches.push(tracker.refresh);
+      paletteMatches.push(tracker);
+    } else rowMatches.push(tracker);
+    tracker.refresh();
+    return label;
+  }
+
+  function argSelect(block, selected, free, onChange, label, {fixedMenu,palette=false,rowState}={}) {
     const select = element('select', 'argument');
     const naming = block.argumentKind==='name';
+    const op=applicationOperation(block);
+    if (op && (root.dataset.difficulty!=='auto' || ['apply {arg}','exact {arg}'].includes(block.code))) {
+      select.dataset.theorem=op;
+      select.dataset.blockId=block.id;
+    }
     select.setAttribute('aria-label', label);
     if (naming) {
       select.classList.add('name-choice');
@@ -578,14 +748,21 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
       select.append(option);
     }
     const current = element('option');
-    const custom = element('option', '', naming ? msg('自定名称…','Other name…') : uiText('手动输入参数…'));
+    const exact=select.dataset.theorem==='exact';
+    const picker=!!select.dataset.theorem && root.dataset.difficulty!=='auto';
+    const custom = element('option', '', naming ? msg('自定名称…','Other name…')
+      : exact ? msg('输入 Lean 表达式…','Enter a Lean expression…') : uiText('手动输入参数…'));
     custom.dataset.manual = 'true';
     select.append(current, custom);
     if (fixedMenu) custom.remove();
     const sync = () => {
-      current.textContent = naming ? selected : msg('手动输入 · {value}', 'Custom · {value}', {value:selected});
+      // A term outside the presets may have come from a local hypothesis.
+      // Keep the term visible even while Lean is rebuilding the row context.
+      current.textContent = naming || exact || picker ? selected : msg('手动输入 · {value}', 'Custom · {value}', {value:selected});
       if (naming) select.style.setProperty('--name-width',Math.max(3,Array.from(selected).length)+'ch');
-      const fallback = !!selected && !menu.some(opt => opt.value === selected);
+      const fallback = !!selected && !menu.some(opt => opt.value === selected) &&
+        select.querySelector('[data-group-names]')?.value!==selected;
+      if(select.dataset.theorem) current.dataset.term=selected;
       current.hidden = !fallback;
       current.disabled = current.hidden;
       if (fallback) current.selected = true;
@@ -599,11 +776,80 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
       onChange(value, manual);
     };
     sync();
+    const live=block.liveFacts || (picker && block.code===op+' {arg}');
+    if (live && (palette || rowState)) {
+      if (palette) {
+        const prompt=element('option','',exact ? msg('选择假设或定理…','Choose a hypothesis or theorem…') : msg('选择依据…','Choose a fact…'));
+        prompt.value='';
+        prompt.disabled=true;
+        select.prepend(prompt);
+      }
+      const fixed=menu.length;
+      let last;
+      const refresh=()=>{
+        const context=palette ? paletteContext() : rowState().context;
+        if (!context) return;
+        const names=hypothesisLocations(context,level);
+        const key=JSON.stringify([...names]);
+        if (last===key) return;
+        last=key;
+        const dynamic=menu.splice(fixed);
+        for (const opt of dynamic) opt.node.remove();
+        for (const [name,type] of names) {
+          if (menu.some(opt=>opt.value===name)) continue;
+          const node=element('option','',name);
+          node.value=name;
+          node.title=type;
+          select.insertBefore(node,current);
+          menu.push({value:name,free:true,node});
+        }
+        // Updating a previous step's options must never rewrite the proof.
+        if (palette && dynamic.some(o=>o.value===selected) && !names.has(selected)) commit('',false);
+        else sync();
+        if (palette && !selected) select.value='';
+      };
+      if (palette) refreshMatches.push(refresh);
+      else rowMatches.push({refresh,destroy:()=>{}});
+      refresh();
+    }
+    let usedNames;
+    if (palette && naming && block.code==='intro {arg}') {
+      let lastGoal;
+      const refresh=()=>{
+        const {ready,context,target}=paletteState();
+        if (!ready || !context) return;
+        const key=JSON.stringify([context,target]);
+        if (lastGoal===key) return;
+        lastGoal=key;
+        usedNames=bindings(context);
+        const names=menu.map(opt=>opt.value);
+        for (const opt of select.options) {
+          if (opt!==current && opt!==custom) opt.disabled=usedNames.has(opt.value);
+        }
+        let next=introName(target,usedNames,names,selected);
+        if (block.groupBinders) {
+          select.querySelector('[data-group-names]')?.remove();
+          const group=introGroup(target,usedNames);
+          if (group && !names.includes(group)) {
+            const option=element('option','',group);
+            option.value=group;
+            option.dataset.groupNames='true';
+            option.title=msg('引入这一组变量','Introduce this group');
+            select.prepend(option);
+          }
+          next=group || introName(target,usedNames,names,selected.includes(' ')?'':selected);
+        }
+        if (next!==selected) commit(next,!names.includes(next));
+        else sync();
+      };
+      refreshMatches.push(refresh);
+      refresh();
+    }
     select.addEventListener('change', () => {
       if (select.selectedOptions[0] === custom) {
         sync();
-        askArgument(block, selected, label, value => commit(value, true));
-      } else if (select.selectedOptions[0] !== current) commit(select.value, !!menu.find(opt => opt.value === select.value)?.free);
+        askArgument(block, selected, label, value => commit(value, true), undefined, usedNames);
+      } else if (select.selectedOptions[0] !== current) commit(select.value, !!select.selectedOptions[0]?.dataset.groupNames || !!menu.find(opt => opt.value === select.value)?.free);
     });
     return select;
   }
@@ -623,6 +869,7 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
     palette.replaceChildren();
     paletteMatches.splice(0).forEach(control => control.destroy());
     refreshMatches.length = 0;
+    simpFocus=undefined;
     refreshAddButtons.length = 0;
     if (ruleFilter.state !== 'off') {
       const labels = {
@@ -641,6 +888,7 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
     }
     for (const item of level.blocks) {
       const entry = element('div', 'palette-entry');
+      entry.dataset.proofOp=item.code.split(' ')[0];
       if (level.showBlock && item.argumentKind!=='witness') {
         const visible=()=>{
           const state=liveOutcome?.goalStates?.[0] ?? (!draft.source.trim() && level.initialGoals?.[0]);
@@ -666,35 +914,41 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
           if (!args.length) continue;
         }
       }
-      const app = !!checkApplicationMatches && !!applicationOperation(item);
+      const operation=applicationOperation(item);
+      const picker=mode!=='auto' && !!operation;
+      const app=!!checkApplicationMatches && !!operation && !easy;
       const savedArg = paletteValues.get(item.id);
-      // A suggestion for another proof prefix (or from Easy after switching
-      // to Hard) must not silently become the student's argument choice.
-      const useSaved = !app || mode === 'auto' || (mode === 'hard'
-        ? savedArg?.appManual : savedArg?.verifiedAt === draft.source);
+      // Restore deliberate choices, never a default or generated suggestion.
+      const useSaved = !picker || savedArg?.picked || savedArg?.appManual;
       const have = item.argumentKind==='have';
-      const witness = item.argumentKind==='witness';
-      const first = have || witness || (app && mode !== 'auto') ? undefined : args[0];
+      const witness = item.argumentKind==='witness' && !!level.createWitnessEditor;
+      const first = have || witness || item.liveFacts || picker ? undefined : args[0];
       const {argument, free} = (useSaved && savedArg) || {argument:first?.value ?? '', free:!!first?.free};
-      const label = blockLabel(item);
+      const label = brickLabel(item);
       const brick = button('', msg('添加策略：{label}', 'Add block: {label}', {label}), 'piece palette-piece');
       const trigger = element('span', 'tactic-trigger');
       trigger.append(brick);
       const inlineCode = element('code', 'piece-inline-code');
       brick.append(element('span','piece-caption',label), inlineCode);
+      const operand=brickOperand(item);
+      if(operand) brick.append(element('code','piece-operand',operand));
       const payload = { kind: 'brick', id: item.id, argument, free };
       const code = element('code', 'palette-code');
       const rewriting = isRewriteBlock(item);
       const baseStep = () => builtInStep(item,payload.argument,payload.free);
-      let rewriteSelection, matched, refreshApplication;
-      const selectedStep = () => rewriting ? rewriteSelection : baseStep();
+      let rewriteSelection, matched, refreshApplication, applicationField;
+      const bulkIntro=item.argumentKind==='intros';
+      const selectedStep = () => {
+        if (bulkIntro && !canIntroduceAll(paletteState().target)) return null;
+        return rewriting ? rewriteSelection : baseStep();
+      };
       attachDrag(brick, payload);
       const setAvailable = bindAddButton(brick, trigger, label);
       const paintButton = () => {
         const step = selectedStep();
-        code.hidden = (have || witness) && !step;
-        code.textContent = step?.text ?? (witness ? item.code.split(' {arg}')[0] : have ? 'have' : app && mode === 'hard' ? applicationTemplate(item, level)
-          : easy && (app || baseStep()) ? msg('请选择一种匹配结果','Choose a verified instance') : uiText('先填写参数'));
+        code.hidden = have && !step;
+        const emptyLabel=witness || item.argumentKind==='pattern' || item.argumentKind==='interval' || have || bulkIntro || picker || (rewriting && mode!=='auto');
+        code.textContent=step?.text ?? (emptyLabel ? entry.dataset.proofOp : uiText('先填写参数'));
         inlineCode.textContent = code.textContent;
         setAvailable(!!step);
         tooltips.refresh(trigger);
@@ -703,14 +957,13 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
         paintButton();
         refreshApplication?.();
       };
-      brick.addEventListener('click', () => addStep(selectedStep()));
       tooltips.bind(trigger, () => ({label, parts:tooltipParts(guides, [{
         template:item.code, source:selectedStep()?.text || (witness ? item.code.split(' {arg}')[0] : have ? 'have' : baseStep()?.text),
         context:paletteContext(), match:matched,
       }], level)}));
       entry.append(trigger);
       if (witness) {
-        const field=createWitnessEditor(root.ownerDocument,{block:item,onPreview:step=>{
+        const field=level.createWitnessEditor(root.ownerDocument,{block:item,onPreview:step=>{
           payload.argument=step?.argument ?? '';
           payload.free=true;
           update();
@@ -722,6 +975,18 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
           const target=liveOutcome?.goalStates?.[0]?.target ?? (!draft.source.trim() ? level.initialGoals?.[0]?.target ?? level.statement : null);
           entry.hidden=!field.update(target);
         };
+        refreshMatches.push(refresh);
+        refresh();
+      } else if (item.argumentKind==='pattern') {
+        const field=createPatternInput(root.ownerDocument,{block:item,level,onPreview:step=>{
+          payload.argument=step?.argument ?? '';
+          payload.free=!!step;
+          update();
+        }});
+        const row=element('div','name-piece pattern-piece');
+        row.append(trigger,field.node);
+        entry.append(row);
+        const refresh=()=>field.update(paletteState());
         refreshMatches.push(refresh);
         refresh();
       } else if (have) {
@@ -738,58 +1003,106 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
       } else if (contextFields.has(item.argumentKind)) {
         const row = element('div','name-piece simp-piece');
         const field = contextFields.get(item.argumentKind)(root.ownerDocument,item,argument,true,step=>{
-          payload.argument = step.argument;
-          payload.free = !!step.free;
-          paletteValues.set(item.id, {argument:step.argument, free:!!step.free});
+          payload.argument = step?.argument ?? '';
+          payload.free = !!step?.free;
+          if (step) paletteValues.set(item.id, {argument:step.argument, free:!!step.free});
+          else paletteValues.delete(item.id);
+          if (item.simpExpressions) for (const pick of root.querySelectorAll('.simp-subterm'))
+            pick.setAttribute('aria-pressed',String(pick.dataset.simpCommand===payload.argument));
           update();
-        });
+        },level);
         row.append(trigger,field.node);
         entry.append(row);
-        const refresh=()=>{entry.hidden=field.update(paletteContext())===false;};
+        if (item.simpExpressions) {
+          simpFocus={block:item,menu:field.menu,pick(command,location) {
+            const selected=field.menu.value===command;
+            toolTabs.show('tactics');
+            field.choose(selected ? location : command);
+            if (!selected) {
+              brick.focus({preventScroll:true});
+              brick.scrollIntoView?.({block:'nearest'});
+            }
+          }};
+        }
+        const help=easy && item.argumentKind==='location' && checkApplicableRules &&
+          createMatchCheck(root.ownerDocument,'simp-check',result=>{
+            const labels=result.matches.join('、');
+            if(labels) return msg('可以化简 {labels}','Can simplify {labels}',{labels});
+            return result.partial ? msg('部分选项未能检查','Some choices could not be checked')
+              : msg('没有可化简的位置','No simplifications found');
+          });
+        if(help) {
+          entry.append(help.node);
+          paletteMatches.push(help);
+        }
+        let lastCheck;
+        const refresh=()=>{
+          const state=paletteState();
+          field.update(state.context,state.target);
+          if(!help) return;
+          const key=JSON.stringify([state.ready,state.prefix,state.context,state.target]);
+          if(key===lastCheck) return;
+          lastCheck=key;
+          help.update(!state.ready || field.menu.options.length<2 ? null : async signal=>{
+            const rows=Array.from(field.menu.options,o=>[builtInStep(item,o.value,true).text,o.textContent]);
+            const result=await checkApplicableRules(level,state.prefix,rows.map(([command])=>command),{signal});
+            if(!result?.available) return null;
+            return {matches:rows.filter(([command])=>result.applicable.includes(command)).map(([,label])=>label),
+              partial:!!result.uncertain?.length};
+          });
+        };
         refreshMatches.push(refresh);
         refresh();
-      } else if (!rewriting && item.code.includes('{arg}') && (!app || mode === 'auto')) {
+      } else if (item.applyAt) {
+        const row=element('div','name-piece apply-piece');
+        applicationField=createApplyLocation(root.ownerDocument,{
+          level,block:item,initial:argument,palette:true,
+          ruleSelect:(term,choose)=>argSelect(item,term,true,choose,msg('应用的定理','Theorem to apply'),{palette:true}),
+          onChange:step=>{
+            payload.argument=step?.argument ?? '';
+            payload.free=!!step?.free;
+            paletteValues.set(item.id,{argument:payload.argument,free:payload.free,picked:true});
+            update();
+          },
+        });
+        row.append(trigger,applicationField.node);
+        entry.append(row);
+        const refresh=()=>applicationField.update(paletteContext());
+        refreshMatches.push(refresh);
+        refresh();
+      } else if (!rewriting && item.code.includes('{arg}')) {
         const naming = item.argumentKind==='name';
         const fieldLabel = naming ? msg('变量名或假设名','Variable or hypothesis name')
           : msg('{label}的参数', 'Argument for {label}', {label});
         const field = argSelect(item, argument, free, (arg, manual) => {
-          paletteValues.set(item.id, {argument: arg, free: manual});
+          paletteValues.set(item.id, {argument: arg, free: manual,picked:true});
           payload.argument = arg;
           payload.free = manual;
           matched = null;
           update();
-        }, fieldLabel, filtered ? args : undefined);
-        if (naming) {
-          const row = element('div','name-piece');
+        }, fieldLabel, {fixedMenu:filtered ? args : undefined,palette:true});
+        if (naming || picker) {
+          const row = element('div',picker?'name-piece fact-piece':'name-piece');
           row.append(trigger,field);
           entry.append(row);
+        } else if(item.code==='use {arg}') {
+          entry.append(witnessSelect(field,item,paletteState,true));
         } else entry.append(field);
       }
       if (app) {
-        let verifiedAt = useSaved ? savedArg?.verifiedAt : undefined;
         const choose = (step, manual = false) => {
-          if (!step) return;
-          payload.argument = step.argument;
-          payload.free = step.free === true;
-          verifiedAt = manual ? undefined : draft.source;
-          paletteValues.set(item.id, {argument:payload.argument, free:payload.free, appManual:manual, verifiedAt});
-          if (mode === 'auto') { renderPalette(); return; }
-          paintButton();
-          refresh();
+          if (!step || applicationField?.forward()) return;
+          paletteValues.set(item.id, {argument:step.argument, free:step.free===true, appManual:manual});
+          renderPalette();
         };
         const inspector = createApplicationControl(root.ownerDocument, checkApplicationMatches,
           tactic => choose(applicationStep(item,tactic), mode === 'hard'),
           () => askArgument(item,payload.argument,label,arg => choose(builtInStep(item,arg,true),true),
             () => entry.querySelector('.application-manual')));
         function refresh() {
-          if (mode === 'easy' && verifiedAt !== undefined && verifiedAt !== draft.source) {
-            verifiedAt = undefined;
-            payload.argument = '';
-            payload.free = false;
-            paletteValues.delete(item.id);
-            paintButton();
-          }
-          inspector.update({level, prefix:draft.source, block:item, state:applicationState(), difficulty:mode,
+          const forward=applicationField?.forward();
+          entry.classList.toggle('applying-forward',!!forward);
+          inspector.update({level, prefix:draft.source, block:item, picker, state:forward?'waiting':applicationState(), difficulty:mode,
             palette:true, auto:draft.mode === 'blocks' && toolTabs.active === 'tactics' && !$('#tool-contents').hidden,
             selected:baseStep()?.text, explicit:!!payload.argument});
         }
@@ -805,8 +1118,8 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
         const title = element('div','rewrite-palette-title');
         title.append(trigger);entry.prepend(title);
         const editor = createRewriteEditor(root.ownerDocument,{level,block:item,presets:args,
-          initial:savedArg?.rewriteText && rewriteStep(item,savedArg.rewriteText) || (item.selectLocation ? null : baseStep()),
-          checkRules:item.selectLocation && root.dataset.matchOnly==='true' ? checkApplicableRules : undefined,
+          initial:savedArg?.rewriteText && rewriteStep(item,savedArg.rewriteText) || (item.selectLocation || mode!=='auto' ? null : baseStep()),
+          checkRules:item.selectLocation && filterEnabled() ? checkApplicableRules : undefined,
           difficulty:mode,lookup:lookupMatches,palette:true,
           manual:filtered ? null : (value,apply)=>askArgument(item,value,label,apply,()=>editor.header.querySelector('select')),
           onChange:step=>paletteValues.set(item.id,{argument:step.argument,free:!!step.free,rewriteText:step.text}),
@@ -823,7 +1136,7 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
       }
       update();
       entry.append(code);
-      if (compositionMode(item)) {
+      if (level.composable && compositionMode(item)) {
         const panel=createComposedStep(root.ownerDocument,{
           level,block:item,probe:checkTerm,schema:checkApplicationMatches,onCommit:step=>addStep(step),
         });
@@ -833,6 +1146,8 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
         entry.append(panel.node);
         refresh();
       }
+      if (bulkIntro) refreshMatches.push(paintButton);
+      bindBrickFace(trigger, brick, selectedStep);
       appendTacticHelp(entry, guides.get(tacticName(item.code)), activeLocale(), level);
       palette.append(entry);
     }
@@ -844,11 +1159,11 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
       if (!step) return;
       const brick = button('', msg('添加自定义策略：{name}', 'Add my block: {name}', {name:step.name}), 'piece custom-piece');
       brick.append(element('span','piece-caption',step.name),element('code','piece-inline-code',step.text));
-      brick.addEventListener('click', () => addStep(step));
       attachDrag(brick, { kind: 'custom', index: i });
       const trigger = element('span', 'tactic-trigger');
       trigger.append(brick);
       bindAddButton(brick, trigger, step.name);
+      bindBrickFace(trigger, brick, () => step);
       tooltips.bind(trigger, () => ({label:step.name, parts:tooltipForStep(step, paletteContext())}));
       customList.append(trigger);
     });
@@ -857,6 +1172,8 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
 
   function stepRow(step, i) {
     const row = element('div', 'step-row');
+    row.dataset.stepIndex=String(i);
+    row.dataset.proofOp=step.text.split(' ')[0];
     row.classList.toggle('step-current', i + 1 === stepCursor);
     const controls = element('div', 'step-actions');
     const title = element('div', 'step-title');
@@ -868,22 +1185,33 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
         target:state?.target ?? level.initialGoals?.[0]?.target ?? level.statement,
         prefix:serializeSteps(draft.steps.slice(0,i)),ready:!!state || i===0};
     };
-    const app = step.kind === 'brick' && !!checkApplicationMatches && !!applicationOperation(def);
     const appMode = root.dataset.difficulty || 'auto';
-    let label = step.kind === 'custom' ? step.name : blockLabel(def);
+    const app = step.kind === 'brick' && !!checkApplicationMatches && !!applicationOperation(def) && appMode!=='easy';
+    let label = step.kind === 'custom' ? step.name : brickLabel(def);
     if (step.kind === 'code') label = uiText('Lean 代码');
     row.append(element('span', 'step-number', String(i + 1)));
     const body = element('div', 'step-block ' + (step.kind === 'custom' ? 'step-custom' : ''));
-    if (step.occurrence && !occurrenceOf(def?.code) && /^rewrite \(occs/u.test(step.text)) label = uiText('改写指定位置');
     title.append(element('strong', '', label));
-    if (def?.argumentKind==='witness') {
-      const field=createWitnessEditor(root.ownerDocument,{block:def,initial:step,onCommit:next=>{
+    const operand=brickOperand(def);
+    if(operand) title.append(element('code','piece-operand',operand));
+    if (def?.argumentKind==='witness' && level.createWitnessEditor) {
+      const field=level.createWitnessEditor(root.ownerDocument,{block:def,initial:step,onCommit:next=>{
         const changed=draft.steps.slice();
         changed[i]=next;
         editSteps(changed);
         stackCanvas.children[i]?.querySelector('.witness-fields input')?.focus({preventScroll:true});
       }});
       const refresh=()=>field.update(liveOutcome?.stepGoals?.[i]?.[0]?.target);
+      title.append(field.node);
+      rowMatches.push({refresh,destroy:()=>{}});
+      refresh();
+    } else if (def?.argumentKind==='pattern' && readPattern(step.text.split(' ')[0],step.argument)) {
+      const field=createPatternInput(root.ownerDocument,{block:def,level,initial:step,onCommit:next=>{
+        const changed=draft.steps.slice();
+        changed[i]=next;
+        editSteps(changed);
+      }});
+      const refresh=()=>field.update(rowState());
       title.append(field.node);
       rowMatches.push({refresh,destroy:()=>{}});
       refresh();
@@ -908,19 +1236,37 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
         changed[i] = next;
         editSteps(changed);
         $('[data-steps]').children[i]?.querySelector('.rewrite-location')?.focus({preventScroll:true});
-      });
-      const refresh=()=>field.update(liveOutcome?.stepGoals?.[i]?.[0]?.context ?? (i===0 ? level.context : undefined));
+      },level);
+      const refresh=()=>{const state=rowState();field.update(state.context,state.target);};
       title.append(field.node);
       rowMatches.push({refresh,destroy:()=>{}});
       refresh();
-    } else if (!isRewriteBlock(def) && def?.code.includes('{arg}') && (!app || appMode === 'auto')) {
-      title.append(argSelect(def, step.argument, step.free === true, (arg, manual) => {
+    } else if (def?.applyAt) {
+      const field=createApplyLocation(root.ownerDocument,{
+        block:def,level,initial:step.argument,palette:false,
+        ruleSelect:(term,choose)=>argSelect(def,term,true,choose,msg('应用的定理','Theorem to apply'),{rowState}),
+        onChange:next=>{
+          if (!next || next.text===step.text) return;
+          const changed=draft.steps.slice();
+          changed[i]=next;
+          editSteps(changed);
+        },
+      });
+      const refresh=()=>field.update(rowState().context);
+      title.append(field.node);
+      rowMatches.push({refresh,destroy:()=>{}});
+      refresh();
+    } else if (!isRewriteBlock(def) && def?.code.includes('{arg}')) {
+      const field=argSelect(def, step.argument, step.free === true, (arg, manual) => {
         const changed = draft.steps.slice();
         changed[i] = builtInStep(def, arg, manual);
         editSteps(changed);
       }, def.argumentKind==='name'
         ? msg('第 {n} 步的变量名或假设名','Variable or hypothesis name for step {n}',{n:i+1})
-        : msg('第 {n} 步的参数', 'Argument for step {n}', {n:i+1}), undefined));
+        : msg('第 {n} 步的参数', 'Argument for step {n}', {n:i+1}), {rowState});
+      if(def.code==='use {arg}') {
+        title.append(witnessSelect(field,def,rowState));
+      } else title.append(field);
     }
     const source = element('pre', '', step.text);
     if (step.kind === 'code') {
@@ -936,7 +1282,7 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
     body.setAttribute('role','group');
     body.setAttribute('aria-label',label);
     tooltips.bind(body, () => ({label, parts:tooltipForStep(step, context(), matched)}));
-    if (app) {
+    if (app && !(def.applyAt && splitApplication(step.argument).location!=='⊢')) {
       const replace = replacement => {
         if (!replacement || replacement.text === step.text) return;
         const next = draft.steps.slice();
@@ -952,7 +1298,7 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
       const prefix = serializeSteps(draft.steps.slice(0,i));
       rowMatches.push({destroy:inspector.destroy, refresh:() => inspector.update({
         level, prefix, block:def, state:phase === 'idle' ? 'ready' : 'waiting',
-        difficulty:appMode, selected:step.text, explicit:true,
+        difficulty:appMode, selected:step.text, explicit:true,picker:appMode!=='auto',
       })});
       body.append(inspector.node);
     }
@@ -978,7 +1324,7 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
       rowMatches.push({destroy:editor.destroy,refresh});
       title.append(editor.header);body.append(editor.below);refresh();
     }
-    if (step.kind==='brick' && compositionMode(def) && !step.occurrence) {
+    if (level.composable && step.kind==='brick' && compositionMode(def) && !step.occurrence) {
       const panel=createComposedStep(root.ownerDocument,{
         level,block:def,initial:step,probe:checkTerm,schema:checkApplicationMatches,
         onCommit:next=>{
@@ -1112,8 +1458,10 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
     }
     for (const refresh of refreshMatches) refresh();
     if (draft.mode === 'blocks') for (const control of rowMatches) control.refresh();
+    theoremPicker.refresh();
     const displayed = cursorOutcome ?? outcome;
-    renderGoalStage(root, level, displayed, selectedBranch);
+    const canPick = draft.mode==='blocks' && !stepCursor && !selectedBranch && applicationState()==='ready';
+    renderGoalStage(root, level, displayed, selectedBranch,canPick ? simpFocus : undefined);
     const problem = currentProblem();
     const state = phase === 'checking' && preparing ? 'preparing' : phase !== 'idle' ? phase : outcome?.stopped ? 'stopped' : outcome?.failed ? 'unavailable'
       : problem ? 'open' : outcome?.partial ? 'step' : outcome?.ok
@@ -1145,16 +1493,27 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
     $('[data-cancel-check]').hidden = !canStop;
     const help = helpForDraft();
     const helpButton = $('[data-help]');
+    const guided=help.find(h=>h.operation);
+    if(guided && !displayed?.ok) {
+      helpButton.hidden=false;
+      helpButton.disabled=false;
+      helpButton.textContent=draft.helpCount?msg('收起提示','Hide hint'):uiText('获取提示');
+      helpButton.setAttribute('aria-expanded',String(!!draft.helpCount));
+      if(draft.helpCount) displayHints([guided],guided.operation);
+      else displayHints([]);
+      return;
+    }
+    helpButton.removeAttribute('aria-expanded');
     helpButton.hidden = !help.length || !!displayed?.ok;
     helpButton.disabled = draft.helpCount >= help.length;
     helpButton.textContent = uiText(!draft.helpCount ? '获取提示' : helpButton.disabled ? '已查看全部提示' : '下一条提示');
     const next = levels[index + 1];
     $('[data-next]').hidden = !liveOutcome?.ok || !next || courseId(next) !== courseId(level);
     $('[data-next]').textContent = uiText(next?.world !== level.world ? '下一世界 →' : '下一关 →');
-    const automaticHint = !level.ringPractice && goalHint(level, observedGoal(displayed, selectedBranch));
+    const automaticHint = !level.guidedPractice && goalHint(level, observedGoal(displayed, selectedBranch));
     const visible = help.slice(0, draft.helpCount);
     if (automaticHint) visible.unshift(automaticHint);
-    if (!level.ringPractice && errorNotice && problem && !stepCursor) visible.unshift(errorNotice);
+    if (!level.guidedPractice && errorNotice && problem && !stepCursor) visible.unshift(errorNotice);
     displayHints(displayed?.ok ? [] : visible);
   }
 
@@ -1325,7 +1684,8 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
 
   function paintPreferences() {
     for (const radio of root.querySelectorAll('input[data-difficulty]')) radio.checked = radio.value === root.dataset.difficulty;
-    $('[data-match-only]').checked = root.dataset.matchOnly === 'true';
+    $('[data-match-only]').checked = filterEnabled();
+    $('[data-match-only]').disabled = root.dataset.difficulty==='hard';
   }
   function changePreferences() {
     const effective = difficulties.get(level.id);
@@ -1370,7 +1730,7 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
   $('[data-map]').addEventListener('click', () => showWorldMap({
     catalog, levels, drafts, lastVisits, index, onSelect: goTo, counter: $('[data-count]'),
   }));
-  $('[data-source-notes]').addEventListener('click', () => showSourceNotes?.(level, $('[data-lesson-more]')));
+  $('[data-source-notes]')?.addEventListener('click', () => showSourceNotes?.(level, $('[data-lesson-more]')));
   $('[data-reference]').addEventListener('click', async () => {
     const opener = $('[data-lesson-more]');
     const {showLevelReference} = await import('./reference/index.js');
@@ -1378,7 +1738,7 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
   });
   $('[data-language]').addEventListener('change', event => selectLanguage(event.target.value, persist()));
   displaySelect.addEventListener('change', () => { root.dataset.brickDisplay = displaySelect.value; persist(); });
-  $('[data-game]').addEventListener('change', event => {
+  $('[data-game]')?.addEventListener('change', event => {
     const game = catalog.get(event.target.value);
     if (game) goTo(resumeIndex(game.indexes, levels, drafts, lastVisits.get(game.id)));
   });
@@ -1426,7 +1786,14 @@ export function mountGame(root, { levels, siteId, resources, checkProof, checkTe
     changed(300);
   });
   $('[data-help]').addEventListener('click', () => {
-    const hint = helpForDraft()[draft.helpCount];
+    const help=helpForDraft();
+    if(help.some(h=>h.operation)) {
+      draft.helpCount=draft.helpCount?0:1;
+      renderStage();
+      if(draft.helpCount) $('[data-hint="stage"] .guided-hint')?.scrollIntoView?.({block:'nearest'});
+      return;
+    }
+    const hint = help[draft.helpCount];
     if (!hint) return;
     draft.helpCount++;
     persist();

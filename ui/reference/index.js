@@ -50,7 +50,7 @@ export function levelReference(level, levels, goal, lang='en', resources) {
         description:lang==='zh' ? def.zh : def.en };
     }),
     tactics:tacticsFor(level,lang,levels,resources?.structure?.references?.[game]?.tactics),
-    examples:level.courseLibrary ? level.courseLibrary.examples.map(ex => ({...ex,caption:ex.title[lang] || ex.title.en || Object.values(ex.title)[0] || ex.kind})) : level.ringPractice ? [] : codeExamples,
+    examples:level.courseLibrary ? level.courseLibrary.examples.map(ex => ({...ex,caption:ex.title[lang] || ex.title.en || Object.values(ex.title)[0] || ex.kind})) : level.guidedPractice ? [] : codeExamples,
   };
 }
 

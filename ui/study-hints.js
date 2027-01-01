@@ -35,7 +35,7 @@ function inspectGoal(state) {
     'Focus on the current goal {target}. Look for an assumption or theorem with that conclusion. For an equality, also look for a rule that can replace part of it.', {target});
 }
 
-function ringHints(level,source,result,branch,language,authored) {
+function practiceHints(level,source,result,branch,language,authored) {
   if (result?.ok || result?.failed || result?.stopped) return [];
   const initial=!source.trim();
   const state=initial ? level.initialGoals?.[branch] ?? {target:level.statement,context:level.context}
@@ -46,6 +46,15 @@ function ringHints(level,source,result,branch,language,authored) {
   const start=initial && !branch && authored.find(h=>h.kind==='text')?.text;
   const reason=help?.reason || start || reading?.hint || reading?.text || inspectGoal(state);
   const hints=[{...note(reason),plain:true,lang:language}];
+  // Courses can pair a mathematical observation with an optional walkthrough
+  // of the controls. The editor decides when to show it, not the proof engine.
+  if (help?.operation) {
+    // A walkthrough already explains the next step. Appending the raw tactic
+    // would create a second, unrelated example card in the workspace.
+    hints[0].operation=branch ? {op:'branch'} :
+      result?.beforeError ? {op:'undo'} : help.operation;
+    return hints;
+  }
   if (branch!==0) {
     hints.push(note(msg('这里是分支预览。先完成排在前面的目标，再为这个分支添加积木。',
       'This is a branch preview. Finish the earlier goals before adding blocks to this branch.')));
@@ -53,15 +62,23 @@ function ringHints(level,source,result,branch,language,authored) {
   }
   if (result?.beforeError) hints.unshift(note(msg('先修改或移除出错的积木。下面的提示针对出错前的目标。',
     'Correct or remove the failed step. These hints refer to the preceding goal.')));
+  for (const text of help?.details ?? []) hints.push({...note(text),plain:true,lang:language});
   const next=help ? help.example : nextExample(level,source);
-  if (next) hints.push(note(next,'example','workspace'));
+  if (next && !next.startsWith('use ')) hints.push(note(next,'example','workspace'));
+  for (const text of help?.alternatives ?? []) hints.push({...note(text),plain:true,lang:language});
   return hints;
 }
 
 export function studyHints(level, source, result, branch, language, applies = appliesCourseHint) {
   const authored = hintRules(level).filter(rule => rule.trigger === 'help' && applies(rule, source));
-  if (level.defaultHints && level.hints !== level.defaultHints) return authored;
-  if (level.ringPractice) return ringHints(level,source,result,branch,language,authored);
+  if (level.defaultHints && level.hints !== level.defaultHints) {
+    // A course may recognize snapshots of its superseded built-in examples.
+    // Preserve user-authored rules and leave saved settings untouched.
+    if (!level.isLegacyHint) return authored;
+    const edited=authored.filter(h=>!level.isLegacyHint(h));
+    if(edited.length) return edited;
+  }
+  if (level.guidedPractice) return practiceHints(level,source,result,branch,language,authored);
   if (!level.studyQuestion) return authored;
   if (result?.ok || result?.failed || result?.stopped) return [];
   const initial = !source.trim();

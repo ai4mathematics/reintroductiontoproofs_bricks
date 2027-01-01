@@ -26,4 +26,3 @@ export function words(s) {
   }
   return out;
 }
-

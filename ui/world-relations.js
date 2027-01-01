@@ -3,33 +3,6 @@ import { ruleIntroductions } from './rule-introductions.js';
 // The edges are the published GameServer worlds.edges, after its transitive
 // reduction (2026-11-30). Keep this data local so the graph also works offline.
 export const worldGraphs = {
-  ring: {
-    width: 180,
-    nodes: {
-      'ring-0':[240,0], 'ring-1':[240,1], 'ring-2':[240,2],
-      'ring-3':[128,3], 'ring-4':[352,3], 'ring-5':[352,4],
-    },
-    edges:[['ring-0','ring-1'],['ring-1','ring-2'],['ring-2','ring-3'],
-      ['ring-2','ring-4'],['ring-4','ring-5']],
-  },
-  // Dependencies of the combined MAT211/MAT205 adaptation.
-  algebra: {
-    width: 172,
-    nodes: {
-      'algebra-functions': [240, 0], 'algebra-operations': [354, 1],
-      'algebra-group': [354, 2], 'algebra-cyclic': [354, 3],
-      'algebra-fibers': [126, 4], 'algebra-cosets': [354, 4],
-      'algebra-hom': [126, 5], 'algebra-actions': [354, 5],
-      'algebra-isomorphism': [126, 6], 'algebra-counting': [354, 6],
-    },
-    edges: [
-      ['algebra-functions', 'algebra-operations'], ['algebra-functions', 'algebra-fibers', 'left'],
-      ['algebra-operations', 'algebra-group'], ['algebra-group', 'algebra-cyclic'],
-      ['algebra-cyclic', 'algebra-cosets'], ['algebra-cosets', 'algebra-hom'],
-      ['algebra-fibers', 'algebra-hom'], ['algebra-hom', 'algebra-isomorphism'],
-      ['algebra-cosets', 'algebra-actions'], ['algebra-actions', 'algebra-counting'],
-    ],
-  },
   nng: {
     source: 'https://adam.math.hhu.de/api/data/leanprover-community/nng4/game',
     width: 164,
@@ -85,7 +58,7 @@ export function solutionReferences(graph, worlds, levels) {
       const level = levels[entry.index];
       const rules = level.authoredCourse
         ? (level.authoredCourse.library?.theorems || []).filter(f => f.origin === entry.id).map(f => f.name || f.id)
-        : level.provedTheorem ? [level.provedTheorem.name] : ruleIntroductions[entry.id] || [];
+        : ruleIntroductions[entry.id] || [];
       for (const rule of rules) {
         if (!introductions.has(rule)) introductions.set(rule, []);
         introductions.get(rule).push({ world, entry });
