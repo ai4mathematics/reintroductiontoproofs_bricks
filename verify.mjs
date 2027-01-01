@@ -1,3 +1,5 @@
+import {worlds} from './scripts/source.mjs';
+import {readFile} from 'node:fs/promises';
 import {localizeLevel, appliesCourseHint} from 'lean4bricks/i18n/courses/index.js';
 import {localTerms} from 'lean4bricks/ui/tactic-toolbox.js';
 import assert from 'node:assert/strict';
@@ -12,6 +14,19 @@ let count = 0;
 try {
   const byId = new Map(levels.map(level => [level.id, level]));
   assert.equal(byId.size, levels.length, 'Duplicate level IDs');
+  const course=levels.filter(l=>l.gameId==='proofs');
+  const source=worlds.flatMap(w=>w.levels);
+  assert.equal(course.length,158);
+  assert.equal(course[0],levels[0]);
+  assert.deepEqual(course.map(l=>l.upstreamFile),source.map(s=>s.path));
+  assert.deepEqual(course.map(l=>l.id),source.map(s=>'proofs-'+s.key));
+  assert.equal(new Set(course.map(l=>l.worldId)).size,17);
+  const graph=course[0].authoredCourse.graph;
+  assert.equal(graph.edges.length,21);
+  assert.deepEqual(graph.edges,worlds.flatMap(w=>w.prerequisites.map(k=>[k,w.id])));
+  assert.equal(course.reduce((n,l)=>n+l.originalLesson.hints.length,0),361);
+  assert.equal(await readFile('dist/LICENSE-original','utf8'),await readFile('upstream/LICENSE','utf8'));
+  assert.equal(await readFile('dist/course/proofs.mjs','utf8'),await readFile('course/proofs.mjs','utf8'));
   const warmups = Array.from({length:6}, (_,i) => 'warmup-' + (i+1));
   assert.deepEqual(levels.filter(l=>l.worldId==='warmup').map(l=>l.id), warmups);
   const [first,second,third,branches,rewriteFact] = warmups.map(id=>byId.get(id));
@@ -51,19 +66,47 @@ try {
       }
       const help=localized.hints.filter(h=>h.trigger==='help' && appliesCourseHint(h,''));
       assert.ok(help.length && help.every(h=>h.text.trim()),label+' missing initial hint');
-      if (warmups.includes(level.id)) {
-        assert.deepEqual(help.map(h=>h.anchor),['stage','toolbox'],label);
-        assert.ok(localized.hints.some(h=>h.trigger==='error' && h.text.trim()),label+' missing recovery hint');
+      if (level.gameId==='proofs') {
+        assert.equal(localized.worldId,level.worldId);
+        assert.ok(localized.originalLesson.intro && localized.originalLesson.sourceUrl.endsWith(level.upstreamFile));
+        assert.ok(!localized.storyAxiom && !localized.prelude.includes('sorry'));
+        assert.ok(localized.sourceUrl.endsWith('/'+level.worldId+'/level/'+level.id.split('-').at(-1)));
       }
+      assert.deepEqual(help.map(h=>h.anchor),['stage','toolbox'],label);
+      assert.ok(localized.hints.some(h=>h.trigger==='error' && h.text.trim()),label+' missing recovery hint');
       if (language==='en') assert.doesNotMatch(localized.hints.map(h=>h.text).join(' '),/\p{Script=Han}/u,label);
     }
     const reference = level.fixtures.valid[0];
     const steps = blocksFromSource(reference, level.blocks);
     assert.ok(steps.every(s => s.kind === 'brick'), level.id);
+    assert.equal(serializeSteps(steps),reference);
     const result = await check(level,serializeSteps(steps),undefined,{steps:steps.map(s => s.text)});
     assert.equal(result.completion, level.storyAxiom ? 'story' : 'proof',level.id);
     count++;
+    if (level.gameId==='proofs') {
+      // Check the last open subgoal independently, without cached trace previews.
+      const partial = steps.slice(0,-1).map(s=>s.text);
+      if(!partial.length) partial.push('skip');
+      const unfinished=await check(level,partial.join('\n'),undefined,{steps:partial});
+      assert.equal(unfinished.ok,false,level.id+' accepted an incomplete solution');
+      assert.ok(unfinished.incomplete,level.id+' incomplete proof did not return goals');
+      count++;
+    }
     console.log(level.id + ' ✓');
+  }
+  for(const [id,proof,accepted] of [
+    ['1-3','exact x',false],['1-3','exact y',true],
+    ['1-5','exact p',false],['1-5','exact P',true],
+    ['1-6','exact Type',false],['2-1','intro alternate\nexact alternate',true],
+    ['7-1','right\nexact q',true],['10-6','exact Classical.em P',false],
+    ['10-6','apply Classical.byContradiction\nintro h\nexact h (Classical.em P)',false],
+    ['10-6','exact dne _ (fun h => h (Or.inr (fun p => h (Or.inl p))))',true],
+    ['13-5','rcases x with a | b\nleft\nexact ⟨a, rfl⟩\nright\nexact ⟨b, rfl⟩',true],
+    ['17-6','sorry',false]
+  ]) {
+    const result=await check(byId.get('proofs-'+id),proof);
+    assert.equal(result.ok,accepted,id+' '+proof+' '+result.message);
+    count++;
   }
   console.log(levels.length + ' levels, ' + count + ' Wasm checks passed.');
 } finally { await checker.dispose(); }

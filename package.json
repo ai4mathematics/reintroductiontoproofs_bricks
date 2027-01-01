@@ -3,11 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node node_modules/lean4bricks/scripts/fetch-runtime.mjs && node node_modules/lean4bricks/scripts/build-static.mjs --game .",
-    "test": "npm run build && node verify.mjs && node learner.test.mjs"
+    "build": "node node_modules/lean4bricks/scripts/fetch-runtime.mjs && node node_modules/lean4bricks/scripts/build-static.mjs --game . && node scripts/build.mjs",
+    "test": "npm run build && node verify.mjs && node navigation.test.mjs && node learner.test.mjs",
+    "test:journey": "node journey.test.mjs zh && node journey.test.mjs en"
   },
   "dependencies": {
-    "lean4bricks": "https://codeload.github.com/ai4mathproject/lean4bricks/tar.gz/2ac50544d87b888f169035369e2d9573cd3a7d78"
+    "lean4bricks": "https://codeload.github.com/ai4mathproject/lean4bricks/tar.gz/1d7b32a92029c5d46ff45f424411c593c89a3f88"
   },
   "devDependencies": {
     "jsdom": "26.1.0"
