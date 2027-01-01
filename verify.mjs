@@ -2,12 +2,27 @@ import assert from 'node:assert/strict';
 import { levels } from './course/compiled.mjs';
 import { createNodeChecker } from 'lean4bricks/scripts/lean-node.mjs';
 import { makeProofChecker } from 'lean4bricks/proof.js';
-import { blocksFromSource, serializeSteps } from 'lean4bricks/ui/model.js';
+import { builtInStep, choices, blocksFromSource, serializeSteps } from 'lean4bricks/ui/model.js';
 
 const checker = await createNodeChecker();
 const check = makeProofChecker(checker.check);
 let count = 0;
 try {
+  const [first, second, third] = levels;
+  const exact = first.blocks.find(b => b.code === 'exact {arg}');
+  assert.deepEqual(choices(exact).map(o => o.value), ['hp', 'hq']);
+  for (const [level, actions, valid] of [
+    [first, [['exact', 'hq']], false],
+    [first, [['exact', 'hp']], true],
+    [second, [['exact', 'f hp']], true],
+    [third, [['intro', 'h'], ['apply', 'g'], ['apply', 'f'], ['exact', 'h']], true]
+  ]) {
+    const steps = actions.map(([name, arg]) =>
+      builtInStep(level.blocks.find(b => b.code === name + ' {arg}'), arg));
+    const result = await check(level, serializeSteps(steps), undefined, {steps:steps.map(s => s.text)});
+    assert.equal(result.completion === 'proof', valid, serializeSteps(steps));
+    count++;
+  }
   for (const level of levels) {
     const reference = level.fixtures.valid[0];
     const steps = blocksFromSource(reference, level.blocks);
