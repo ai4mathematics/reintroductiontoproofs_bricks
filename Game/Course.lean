@@ -3,9 +3,7 @@ namespace Proofs
 open Lean4Bricks
 
 def tactic (name zh : String) (options : Array String) : Brick :=
-  {id := name ++ "-arg", code := name ++ " {arg}", label := zh
-   labels := [("en", name), ("zh", zh)]
-   args := some (options.map fun value => {value, label := value})}
+  Brick.withChoices name options (label := zh) (labels := [("en", name), ("zh", zh)])
 
 def evidence := tactic "exact" "给出证明 exact"
 def useRule := tactic "apply" "应用规则 apply"
