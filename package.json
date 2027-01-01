@@ -1,17 +1,1 @@
-{
-  "name": "lean4bricks",
-  "version": "0.1.0",
-  "license": "GPL-3.0",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "runtime": "node scripts/fetch-runtime.mjs",
-    "build:packs": "npm run runtime && node scripts/build-packs.mjs",
-    "build:static": "npm run runtime && node scripts/build-static.mjs",
-    "preview:static": "node serve.mjs --dist",
-    "prestart": "npm run runtime",
-    "start": "node serve.mjs",
-    "test": "node --test test/*.test.mjs",
-    "test:wasm": "npm run runtime && node test/wasm.mjs && node test/small-stack-wasm.mjs"
-  }
-}
+{"name":"brickproofs","private":true,"type":"module","scripts":{"build":"node node_modules/lean4bricks/scripts/fetch-runtime.mjs && node node_modules/lean4bricks/scripts/build-static.mjs --game ."},"dependencies":{"lean4bricks":"https://codeload.github.com/ai4mathproject/lean4bricks/tar.gz/6399e9b1325b595470692eb533871d900612ec42"}}

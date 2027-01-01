@@ -1,8 +1,0 @@
-// The NNG demo is built from the standalone Lean-authored course.
-import {levels as nngLevels} from './nng.compiled.mjs';
-import {algebraLevels} from './algebra/index.js';
-import {logicLevels} from './logic/index.js';
-
-import {ringLevels} from './ring/index.js';
-
-export const levels = [...nngLevels, ...logicLevels, ...algebraLevels, ...ringLevels];
