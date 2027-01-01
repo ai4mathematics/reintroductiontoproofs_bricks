@@ -1,0 +1,65 @@
+// Optional cross-links, not unlock requirements. In particular, students
+// arriving via the sum/empty branch can miss all of propositional logic.
+const review = {
+  '2-nested':['2-2','2-3'], '2-4':['2-nested'], '2-associate':['2-6'],
+  '2-7':['2-9','2-associate'], '3-5':['2-1'], '3-2':['2-3'], '3-3':['2-2'],
+  '3-curryHoward':['2-4','3-5','3-4'], '5-project':['2-associate','4-7','5-2'],
+  '5-iffElim':['5-4'], '5-6':['4-6'], '5-7':['4-7','5-project'],
+  '7-orElim':['6-4','7-3'], '7-5':['5-4','7-orElim'],
+  '9-falseElim':['8-1','9-1'], '9-notNotEM':['7-1','9-2','9-3'],
+  '10-decidable':['7-3','9-11'], '10-specialize':['3-3','7-1'],
+  '11-transport':['11-4','11-6'], '12-witness':['4-1','11-transport'],
+  '13-existsElim':['12-witness','13-3'], '13-quantifierOrder':['12-8','13-6','13-7'],
+  '14-rightInverse':['13-existsElim','14-2','14-9'], '14-leftInverse':['11-7','14-13'],
+  '15-equivId':['2-1','14-9','14-15'], '15-equivField':['15-equivId','15-1'],
+  '16-induction':['13-3','16-4','16-6'], '16-multiply':['16-6','16-8'],
+  '17-indexed':['12-1','17-1'], '17-sigma':['4-1','17-indexed','17-3'],
+  '1-5':['1-2','1-4'], '1-7':['1-4','1-5','1-6'],
+  '2-1':['1-1','1-3'], '2-6':['2-2','2-3'], '2-10':['2-4','2-6','2-9'],
+  '3-1':['1-2','2-2'], '3-4':['2-4','3-2','3-3'], '3-10':['3-4','3-8'],
+  '4-1':['2-6'], '4-4':['4-1','4-2','4-3'], '4-10':['4-5','4-8','4-9'],
+  '5-1':['3-5','4-1'], '5-4':['3-5','5-3'], '5-10':['3-4','5-2','5-9'],
+  '6-1':['4-1'], '6-4':['6-1','6-2'], '6-8':['4-8','6-3','6-4'],
+  '7-1':['5-1','6-1'], '7-3':['6-4','7-1'], '7-8':['5-4','7-7'], '7-9':['5-10','7-3','7-7'],
+  '8-1':['6-4'], '8-7':['6-7','8-5','8-6'],
+  '9-1':['3-5','5-1','5-4','7-3'], '9-4':['5-2','9-2'], '9-8':['5-4','7-3','9-4'],
+  '9-11':['7-3','9-3','9-5'], '10-1':['9-3','9-11'], '10-6':['9-notNotEM','9-11','10-specialize'],
+  '11-1':['1-3'], '11-3':['4-3','5-1'], '11-11':['2-4','3-4','11-6','11-7'],
+  '12-1':['6-4','11-3','12-witness'], '12-7':['9-8','10-4'], '12-8':['9-2','11-transport','12-1'],
+  '12-9':['12-3','12-5'], '13-1':['3-5','12-8'], '13-4':['12-1','12-9'],
+  '13-7':['6-4','13-3','13-6'], '13-10':['10-1','13-8','13-9'],
+  '14-1':['13-3','13-6'], '14-11':['14-2','14-5','14-9'], '14-12':['13-7','14-11','14-rightInverse'],
+  '14-15':['11-7','14-13'], '14-16':['2-6','11-7','14-2','14-13'],
+  '15-1':['4-4','15-equivId'], '15-6':['4-7','6-3','6-4','14-13'], '15-7':['6-5','12-1','15-2'],
+  '16-1':['11-1'], '16-3':['7-3','13-existsElim','16-induction','16-multiply'], '16-5':['14-13','16-4'],
+  '16-7':['16-6','16-induction'], '16-8':['16-6','16-7'], '16-9':['16-7','16-8'],
+  '16-10':['14-7','16-5'], '16-11':['12-8','13-7','16-4'],
+  '17-1':['8-1','12-1','16-4'], '17-3':['8-1','17-1','17-2'],
+  '17-4':['4-2','4-3','17-sigma'], '17-5':['15-4','17-4'], '17-6':['14-12','15-5','17-3','17-4']
+};
+export const reviewIds=key=>(review[key]??[]).map(id=>'proofs-'+id);
+
+// Independent Lean examples. All are type-checked as declarations in the
+// Wasm worker. A tactic card never draws a line from the level solution.
+export const samples={
+  assumption:'example (A : Type) (a : A) : A := by\n  assumption',
+  exact:'example (U : Type) (u v : U) : U := by\n  exact u',
+  intro:'example (V : Type) : V → V := by\n  intro v\n  exact v',
+  apply:'example (f : Nat → Nat) : Nat := by\n  apply f\n  exact 0',
+  constructor:'example : Unit × Unit := by\n  constructor\n  exact ()\n  exact ()',
+  left:'example : Unit ⊕ Nat := by\n  left\n  exact ()',
+  right:'example : Unit ⊕ Nat := by\n  right\n  exact 0',
+  cases:'example (u : Unit) : Unit := by\n  cases u\n  exact ()',
+  rcases:'example (p : Nat × Unit) : Nat := by\n  rcases p with ⟨n, u⟩\n  exact n',
+  let:'example (p : Nat × Unit) : Nat := by\n  let n := p.1\n  exact n',
+  have:'example (P : Prop) (p : P) : P := by\n  have h : P := p\n  exact h',
+  rw:'example (i j : Nat) (e : i = j) : i + 1 = j + 1 := by\n  rw [e]',
+  use:'example : ∃ n : Nat, n = 2 := by\n  use 2\n  rfl',
+  refine:'example : Unit × Nat := by\n  refine ⟨?_, ?_⟩\n  exact ()\n  exact 2',
+  exfalso:'example (h : False) : True := by\n  exfalso\n  exact h',
+  match:'example (b : Bool) : Nat := by\n  match b with\n  | false => exact 2\n  | true => exact 3',
+  funext:'example (f : Nat → Nat) : f = f := by\n  funext i\n  rfl',
+  induction:'example (m : Nat) : m = m := by\n  induction m\n  rfl\n  rfl',
+  rename_i:'example (h : True ∨ True) : True := by\n  cases h\n  rename_i p\n  exact p\n  assumption',
+  rfl:'example : 5 = 5 := by\n  rfl'
+};

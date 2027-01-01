@@ -1,26 +1,42 @@
-import {read,extract,worlds} from './source.mjs';
+import {read,extract,declaration} from './source.mjs';
+import {sequence} from './curriculum.mjs';
 import {useTactic} from 'lean4bricks/runtime/use.js';
 
-// Reprove the library facts used by later levels in the Init-only worker.
-const library={
-  '5-8':`theorem And.curry {P Q R : Prop} (h : P ∧ Q → R) : P → Q → R :=
-  fun p q => h ⟨p,q⟩
-theorem And.uncurry {P Q R : Prop} (h : P → Q → R) : P ∧ Q → R :=
+// These concepts are introduced by a construction. Only later tasks can
+// call the named implementation; a library entry must work in its own worker.
+export const acquired={
+  '5-6':`theorem And.curry {P Q R : Prop} (h : P ∧ Q → R) : P → Q → R :=
+  fun p q => h ⟨p,q⟩`,
+  '5-7':`theorem And.uncurry {P Q R : Prop} (h : P → Q → R) : P ∧ Q → R :=
   fun pq => h pq.1 pq.2`,
+  '2-7':`def Function.swap {A B C : Type} (f : A → B → C) (b : B) (a : A) : C := f a b`,
+  '4-8':`def Prod.components {X A B : Type} (f : X → A × B) : (X → A) × (X → B) :=
+  ⟨fun x => (f x).1, fun x => (f x).2⟩`,
+  '4-9':`def Prod.lift {X A B : Type} (f : (X → A) × (X → B)) : X → A × B :=
+  fun x => ⟨f.1 x, f.2 x⟩`,
+  '6-3':`def Sum.components {A B C : Type} (f : A ⊕ B → C) : (A → C) × (B → C) :=
+  ⟨fun a => f (.inl a), fun b => f (.inr b)⟩`,
+  '6-4':`def Sum.lift {A B C : Type} (g : A → C) (h : B → C) : A ⊕ B → C := Sum.elim g h`,
+};
+const order=new Map(sequence.map((l,i)=>[l.key,i]));
+function unlocked(key) {
+  return Object.entries(acquired).filter(([origin])=>order.get(origin)<order.get(key))
+    .map(([,declaration])=>declaration);
+}
+
+const bijective=`def Function.Bijective {A B : Type} (f : A → B) : Prop :=
+  Function.Injective f ∧ Function.Surjective f`;
+const invertible=`def Function.Invertible {A B : Type} (f : A → B) : Prop :=
+  ∃ g : B → A, g ∘ f = id ∧ f ∘ g = id`;
+
+// Additional lemmas needed for individual challenges.
+const library={
   '14-8':`theorem Bool.not_injective : ∀ x y : Bool, not x = not y → x = y := by
   intro x y
   cases x <;> cases y <;> decide
 theorem Bool.not_surjective : ∀ b : Bool, ∃ x : Bool, not x = b := by
   intro b
   exact ⟨not b, by cases b <;> rfl⟩`,
-  '15-3':`def Function.swap {A B C : Type} (f : A → B → C) (b : B) (a : A) : C := f a b`,
-  '15-5':`def Prod.components {X A B : Type} (f : X → A × B) : (X → A) × (X → B) :=
-  ⟨fun x => (f x).1, fun x => (f x).2⟩
-def Prod.lift {X A B : Type} (f : (X → A) × (X → B)) : X → A × B :=
-  fun x => ⟨f.1 x, f.2 x⟩`,
-  '15-6':`def Sum.components {A B C : Type} (f : A ⊕ B → C) : (A → C) × (B → C) :=
-  ⟨fun a => f (.inl a), fun b => f (.inr b)⟩
-def Sum.lift {A B C : Type} (g : A → C) (h : B → C) : A ⊕ B → C := Sum.elim g h`,
   '16-10':`theorem Function.Injective.of_comp {A B C : Type} (f : A → B) (g : B → C)
     (inj : ∀ x y : A, (g ∘ f) x = (g ∘ f) y → x = y) : ∀ x y : A, f x = f y → x = y :=
   fun x y h => inj x y (congrArg g h)
@@ -42,6 +58,7 @@ const overrides={
   '5-10':['intro p h k l g f','apply l','intro u','have st := h (k u p)','have vw := f st.1','have xy := g ⟨vw.2, st.2, vw.1⟩','exact xy.2'],
   '7-1':['left','exact p'],
   '7-3':['intro h','rcases h with p | q','right','exact p','left','exact q'],
+  '10-4':['intro npq','have lem := em P','rcases lem with p | np','right','intro q','have pq : P ∧ Q := ⟨p, q⟩','apply npq','exact pq','exact Or.inl np'],
   '10-6':['apply dne','intro nlem','have np : ¬ P := fun p ↦ nlem (Or.inl p)','apply nlem','right','exact np'],
   '12-1':['refine ⟨?_, ?_⟩','intro b','cases b','exact true','exact false','constructor','rfl','rfl'],
   '12-8':['intro p','let P : Bool → Prop := fun b ↦ match b with | false => False | true => True','have tr : P true → P false := by intro x; rw [p]; exact x','exact tr True.intro'],
@@ -49,6 +66,8 @@ const overrides={
   '13-5':['rcases x with a | b','left','use a','rfl','right','use b','rfl'],
   '14-12':['use (fun b ↦ Classical.choose (surj b))','constructor','intro x','apply inj','exact Classical.choose_spec (surj (f x))','intro b','exact Classical.choose_spec (surj b)'],
   '14-15':['constructor','intro hyp','rcases hyp with ⟨g, iso⟩','use g','constructor','intro a','exact congrFun iso.1 a','intro b','exact congrFun iso.2 b','intro hyp','rcases hyp with ⟨g, inv⟩','use g','constructor','funext a','exact inv.1 a','funext b','exact inv.2 b'],
+  '16-5':['funext n','rfl'],
+  '16-8':['intro m n','constructor','rfl','induction n','rfl','rw [add_succ]','rename_i k hk','rw [hk]','rfl'],
   '16-9':['intro m n','induction n','rw [zero_add]','rfl','rename_i k hk','rw [add_succ]','rw [hk]','rw [succ_add]'],
   '16-4':['refine ⟨?_, ?_⟩','intro n','match n with | zero => exact zero | succ k => exact k','constructor','rfl','intro n','rfl'],
   '17-5':['refine ⟨?_, ?_, ?_, ?_⟩','intro f x y','exact f ⟨x, y⟩','intro f p','exact f p.1 p.2','intro f','rfl','intro f','rfl']
@@ -70,21 +89,24 @@ function normalize(key,raw){
     }
     steps.push(line);
   }
-  if (['11-11','14-3','14-4','16-3','16-8'].includes(key)) steps.push('rfl');
+  if (['11-11','14-3','14-4','16-3'].includes(key)) steps.push('rfl');
   return steps;
 }
 export function challenge(l) {
   const {key}=l;
   const [w,n]=key.split('-').map(Number);
-  const metadata=extract(l);
-  const isData=[2,4,6,8,15,17].includes(w)||w===1&&n!==2;
+  const metadata=l.extra
+    ? {...declaration(l.extra.header,key),title:l.extra.title[1],steps:l.extra.proof}
+    : extract(l);
+  const isData=l.extra?.data??([2,4,6,8,15,17].includes(w)||w===1&&n!==2);
   const steps=normalize(key,metadata.steps).flatMap(line=>
     line.startsWith('intro ') ? line.slice(6).split(/\s+/).map(x=>'intro '+x) : [line]);
-  const prelude=['set_option linter.all false',w===16&&read('Game/Metadata/Nat.lean'), w===16&&'open Nat',key==='16-9'&&'open Nat (zero_add)',
-    (w===15||w===17&&n>=5)&&read('Game/Metadata/Equivalence.lean'),
+  const prelude=['set_option linter.all false',w>=16&&read('Game/Metadata/Nat.lean'), w===16&&'open Nat',key==='16-9'&&'open Nat (zero_add)',
+    ...unlocked(key), order.get(key)>=order.get('14-8')&&bijective, order.get(key)>=order.get('14-9')&&invertible,
+    w>=15&&read('Game/Metadata/Equivalence.lean').replace('structure Equiv','public structure Equiv'),
     (w===10&&n<6||key==='13-10')&&'open Classical (em byContradiction)', library[key], steps.some(s=>s.startsWith('use '))&&useTactic
   ].filter(Boolean).join('\n\n');
   return {...metadata,id:'proofs-'+key,key,prelude,steps,
-    theoremHeader:(isData?'noncomputable def':'theorem')+' brickChallenge '+metadata.header+' := by'};
+    theoremHeader:(isData?'def':'theorem')+' brickChallenge '+metadata.header+' := by'};
 }
-export const problems=worlds.flatMap(w=>w.levels.map(challenge));
+export const problems=sequence.map(challenge);

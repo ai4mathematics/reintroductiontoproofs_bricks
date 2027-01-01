@@ -4,11 +4,14 @@
   "type": "module",
   "scripts": {
     "build": "node node_modules/lean4bricks/scripts/fetch-runtime.mjs && node node_modules/lean4bricks/scripts/build-static.mjs --game . && node scripts/build.mjs",
-    "test": "npm run build && node verify.mjs && node navigation.test.mjs && node learner.test.mjs",
-    "test:journey": "node journey.test.mjs zh && node journey.test.mjs en"
+    "test": "npm run build && node scripts/catalog.mjs && node verify.mjs && node audit.test.mjs && node navigation.test.mjs && node learner.test.mjs && node beginner.test.mjs",
+    "test:journey": "node journey.test.mjs zh && node journey.test.mjs en && node journey.test.mjs zh --rename",
+    "catalog": "node scripts/catalog.mjs --write",
+    "test:defaults": "node journey.test.mjs zh --defaults 4-5 4-8 5-9 6-6 6-7 6-8 7-5 7-6 7-7 7-8 9-9 10-5 13-6 13-7 13-10 14-12 15-1 15-2 15-6 17-4 17-5 17-6",
+    "test:native": "lean audit/Checks.lean && node native.test.mjs"
   },
   "dependencies": {
-    "lean4bricks": "https://codeload.github.com/ai4mathproject/lean4bricks/tar.gz/1d7b32a92029c5d46ff45f424411c593c89a3f88"
+    "lean4bricks": "https://codeload.github.com/ai4mathproject/lean4bricks/tar.gz/08340f46b550b172a3fee045b0fc821164318250"
   },
   "devDependencies": {
     "jsdom": "26.1.0"

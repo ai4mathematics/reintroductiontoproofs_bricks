@@ -41,18 +41,19 @@ for(const language of ['en','zh']) {
       ids.push(id);
     }
   }
-  assert.equal(ids.length,158);
+  assert.equal(ids.length,180);
+  assert.equal(ids.filter(id=>/^proofs-\d+-\d+$/.test(id)).length,158);
   all('.world-map-level').at(-1).click();
-  assert.equal($('[data-title]').textContent,playable[157].title);
+  assert.equal($('[data-title]').textContent,playable[179].title);
   assert.ok(!$('[data-source-notes]').hidden);
   $('[data-source-notes]').click();
-  assert.ok($('.course-notes').textContent.includes(playable[157].upstreamTitle));
+  assert.ok($('.course-notes').textContent.includes(playable[179].upstreamTitle));
   assert.ok($('.course-notes a[href*="github.com/emilyriehl"]'));
   $('.course-notes header button').click();
   const menu=$('[data-game]');
   menu.value='brickproofs';
   menu.dispatchEvent(new w.Event('change',{bubbles:true}));
-  assert.equal($('[data-title]').textContent,playable[158].title);
-  console.log(language, 'map, 158 ordered links, original notes and optional warm-up passed');
+  assert.equal($('[data-title]').textContent,playable[180].title);
+  console.log(language, 'map, 180 ordered links, original notes and optional warm-up passed');
   dom.window.close();
 }

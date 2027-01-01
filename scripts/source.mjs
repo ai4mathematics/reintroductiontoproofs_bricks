@@ -35,14 +35,18 @@ export function extract({s,key}) {
     if(code.startsWith('|')) steps[steps.length-1]+=' '+code;
     else steps.push(code);
   }
+  const attrs=field=>(s.match(new RegExp('^'+field+'\\s+"((?:[^"\\\\]|\\\\.)*)"','m'))?.[1]??'').replaceAll('\\\\','\\').replaceAll('\\"','"').trim();
+  return {...declaration(header,key),steps,title:attrs('Title'),intro:attrs('Introduction'),conclusion:attrs('Conclusion')};
+}
+
+export function declaration(header,key) {
   const context=[];
   let depth=0,start;
   for(let i=0;i<header.length;i++){
     const ch=header[i];
     if(!depth && ch===':') {
       const statement=header.slice(i+1).trim();
-      const attrs=field=>(s.match(new RegExp('^'+field+'\\s+"((?:[^"\\\\]|\\\\.)*)"','m'))?.[1]??'').replaceAll('\\\\','\\').replaceAll('\\"','"').trim();
-      return {header,context,statement,steps,title:attrs('Title'),intro:attrs('Introduction'),conclusion:attrs('Conclusion')};
+      return {header,context,statement};
     }
     if('({['.includes(ch)) {if(!depth)start=i+1;depth++;}
     else if(')}]'.includes(ch) && --depth===0) context.push(header.slice(start,i));

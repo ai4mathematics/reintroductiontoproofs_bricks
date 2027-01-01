@@ -1,3 +1,4 @@
+import {sequence} from './scripts/curriculum.mjs';
 import {worlds} from './scripts/source.mjs';
 import {readFile} from 'node:fs/promises';
 import {localizeLevel, appliesCourseHint} from 'lean4bricks/i18n/courses/index.js';
@@ -16,15 +17,22 @@ try {
   assert.equal(byId.size, levels.length, 'Duplicate level IDs');
   const course=levels.filter(l=>l.gameId==='proofs');
   const source=worlds.flatMap(w=>w.levels);
-  assert.equal(course.length,158);
+  assert.equal(course.length,180);
+  const original=course.filter(l=>!l.supplement);
+  assert.equal(original.length,158);
+  assert.equal(course.filter(l=>l.supplement).length,22);
+  assert.deepEqual(course.map(l=>l.id),sequence.map(l=>'proofs-'+l.key));
   assert.equal(course[0],levels[0]);
-  assert.deepEqual(course.map(l=>l.upstreamFile),source.map(s=>s.path));
-  assert.deepEqual(course.map(l=>l.id),source.map(s=>'proofs-'+s.key));
+  assert.deepEqual(original.map(l=>l.upstreamFile).sort(),source.map(s=>s.path).sort());
+  for(const s of source) assert.equal(byId.get('proofs-'+s.key).upstreamFile,s.path);
   assert.equal(new Set(course.map(l=>l.worldId)).size,17);
+  assert.equal(course.filter(l=>l.theoremHeader.startsWith('def brickChallenge ')).length,60);
+  assert.equal(course.filter(l=>l.theoremHeader.startsWith('theorem brickChallenge ')).length,120);
+  assert.equal(course.filter(l=>l.solutions.length>1).length,42);
   const graph=course[0].authoredCourse.graph;
   assert.equal(graph.edges.length,21);
   assert.deepEqual(graph.edges,worlds.flatMap(w=>w.prerequisites.map(k=>[k,w.id])));
-  assert.equal(course.reduce((n,l)=>n+l.originalLesson.hints.length,0),361);
+  assert.equal(original.reduce((n,l)=>n+l.originalLesson.hints.length,0),361);
   assert.equal(await readFile('dist/LICENSE-original','utf8'),await readFile('upstream/LICENSE','utf8'));
   assert.equal(await readFile('dist/course/proofs.mjs','utf8'),await readFile('course/proofs.mjs','utf8'));
   const warmups = Array.from({length:6}, (_,i) => 'warmup-' + (i+1));
@@ -68,9 +76,15 @@ try {
       assert.ok(help.length && help.every(h=>h.text.trim()),label+' missing initial hint');
       if (level.gameId==='proofs') {
         assert.equal(localized.worldId,level.worldId);
-        assert.ok(localized.originalLesson.intro && localized.originalLesson.sourceUrl.endsWith(level.upstreamFile));
+        assert.equal(level.showTacticNames,'lean');
+        if (level.supplement) {
+          assert.equal(localized.originalLesson,undefined);
+          assert.ok(localized.title.startsWith(language==='zh'?'补充 · ':'Supplement · '));
+        } else {
+          assert.ok(localized.originalLesson.intro && localized.originalLesson.sourceUrl.endsWith(level.upstreamFile));
+          assert.ok(localized.sourceUrl.endsWith('/'+level.worldId+'/level/'+level.sourceKey.split('-').at(-1)));
+        }
         assert.ok(!localized.storyAxiom && !localized.prelude.includes('sorry'));
-        assert.ok(localized.sourceUrl.endsWith('/'+level.worldId+'/level/'+level.id.split('-').at(-1)));
       }
       assert.deepEqual(help.map(h=>h.anchor),['stage','toolbox'],label);
       assert.ok(localized.hints.some(h=>h.trigger==='error' && h.text.trim()),label+' missing recovery hint');
@@ -99,6 +113,10 @@ try {
     ['1-5','exact p',false],['1-5','exact P',true],
     ['1-6','exact Type',false],['2-1','intro alternate\nexact alternate',true],
     ['7-1','right\nexact q',true],['10-6','exact Classical.em P',false],
+    ['9-notNotEM','intro reject\nexact reject (Classical.em P)',false],
+    ['10-decidable','intro d\nexact Classical.em P',false],
+    ['10-specialize','intro h\nexact h',false],
+    ['10-specialize','intro h\napply general\nexact h',true],
     ['10-6','apply Classical.byContradiction\nintro h\nexact h (Classical.em P)',false],
     ['10-6','exact dne _ (fun h => h (Or.inr (fun p => h (Or.inl p))))',true],
     ['13-5','rcases x with a | b\nleft\nexact ⟨a, rfl⟩\nright\nexact ⟨b, rfl⟩',true],

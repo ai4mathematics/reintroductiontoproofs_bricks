@@ -3,12 +3,16 @@ import assert from 'node:assert/strict';
 import {browserModule} from 'lean4bricks/scripts/export-course.mjs';
 import {createNodeChecker} from 'lean4bricks/scripts/lean-node.mjs';
 import {makeProofChecker} from 'lean4bricks/proof.js';
-import {worlds,read} from './source.mjs';
+import {read} from './source.mjs';
+import {curriculum,extraCount} from './curriculum.mjs';
 import {problems} from './lean.mjs';
+import {titles} from './titles.mjs';
+import {solutions} from './routes.mjs';
 import {palette} from './toolbox.mjs';
 import early from '../lessons1.mjs';
 import middle from '../lessons2.mjs';
 import late from '../lessons3.mjs';
+import {reviewIds,samples} from './review.mjs';
 import {referenceLibrary} from './reference.mjs';
 
 const docs={...early,...middle,...late};
@@ -50,30 +54,20 @@ function lesson(problem,row,english) {
   assert.equal(row.length,9);
   assert.ok(row.every(field=>typeof field==='string'&&field.trim()),problem.key);
   let intro=english?en:zh;
-  let operation=english?action:how;
+  const operation=english?action:how;
   if (problem.key==='1-1') {
-    intro+=(english?' Click a brick to add it. Lean checks each step automatically. Undo removes the last step.':
-      ' 点积木就会加入一步，Lean 自动检查。「撤销」只退回一步。');
+    intro+=(english?' Click a brick to add a step. Lean checks it automatically. Finish every goal to pass. Undo removes the last step.':
+      ' 点积木就会加入一步，Lean 自动检查。完成所有目标就能过关。「撤销」只退回一步。');
   }
   if (problem.key==='1-2') {
-    intro=(english?'A proposition is a statement such as “2 is even”. Declaring it does not prove it. ':'命题是有真假的陈述，例如“2 是偶数”。声明一个命题并不等于证明它。')+intro;
+    intro=(english?'A proposition is a statement such as “2 is even”. Declaring a proposition does not prove it. ':'命题是有真假的陈述，例如“2 是偶数”。声明一个命题并不等于证明它。')+intro;
   }
   if (problem.key==='1-3') intro+=(english?' After selecting a name, click the brick. Edit a wrong choice directly on the placed brick.':' 选完再点积木。选错可以直接改工作区那一行的参数。');
-  if (problem.steps.some(s=>s.startsWith('induction '))&&problem.steps.includes('rename_i k hk'))
-    operation+=english?' In the successor case use rename_i k hk to name the number and the induction hypothesis.':' 在后继分支用 rename_i k hk 给数和归纳假设取名。';
-  if (problem.steps[0]?.startsWith('refine ') && !operation.includes('refine')) {
-    operation=(english?'Start with refine. Choose the template with '+(problem.steps[0].split('?_').length-1)+' slots. ':
-      '先用 refine，选择含 '+(problem.steps[0].split('?_').length-1)+' 个空位的模板。')+operation;
-  }
-  const names=problem.steps.filter(s=>s.startsWith('intro ')).map(s=>s.slice(6));
-  if(names.length && names.length<=5 && problem.steps.some(s=>/^(?:let|have|rcases|match|rw|funext) /.test(s)||/[.]\d/.test(s)))
-    operation+=(english?' Suggested names for intro, in order: ':' 依次引入时，建议使用这些名字以匹配菜单里的表达式：')+names.join(', ')+ (english?'.':'。');
-  if (problem.key==='17-6') operation+=english?' To construct the dependent pair, use the two-slot template.':' 构造依赖对时用两个空位的模板。';
   const recovery=errorGuidance(problem,english);
   const hints=[{text:english?reason:why,anchor:'stage',trigger:'help'},
     {text:operation,anchor:'toolbox',trigger:'help'},
     {text:recovery,anchor:'stage',trigger:'error'}];
-  return {title:english?problem.title:title,intro,hints,conclusion:english?done:finish,
+  return {title:english?(titles[problem.key]??problem.title):title,intro,hints,conclusion:english?done:finish,
     courseTitle:english?'Reintroduction to Proofs':'证明再入门 · 积木版'};
 }
 
@@ -84,35 +78,47 @@ function errorGuidance(p,en) {
     : p.steps.some(s=>s.startsWith('rw ')) ? ['核对改写方向和位置。这里的 rw 有时会自动证明最后的等式，目标消失后请勿追加 rfl。','Check the direction and location. Here rw may close an equality automatically. If there are no goals left, remove the extra rfl.']
     : p.steps.some(s=>s.startsWith('rcases ')||s.startsWith('cases ')) ? ['展开当前分支的假设列表。前一分支中的局部名字不能在这里使用。可撤销一步再选。','Check the local names in the active branch. Names from a previous branch are out of scope. Undo one step to try again.']
     : p.steps.some(s=>s.startsWith('use ')) ? ['先看目标是否仍以 ∃ 开头。给出见证后，下一步要证明它满足条件。','Does the goal still start with ∃? Once you supply a witness, prove the remaining condition.']
-    : p.steps.some(s=>s.startsWith('apply ')) ? ['用 apply 时，先把规则的结论和当前目标比较；用 exact 时，要给出完整的证明项。','For apply compare the conclusion of the rule with the current goal. For exact supply a complete term.']
+    : p.steps.some(s=>s.startsWith('apply ')) ? ['apply 会把规则的结论与目标匹配。exact 需要类型与目标相符的完整项。','For apply compare the conclusion of the rule with the current goal. For exact supply a complete term.']
     : ['把所选项的类型与 ⊢ 后的目标比较。可直接修改工作区里的参数，或点「撤销」再试。','Compare the type of the chosen term with the goal after ⊢. Edit the placed brick or use Undo to retry.'];
   return pair[en?1:0];
 }
 
 const raw={schemaVersion:1,id:'proofs',language:'zh',title:'证明再入门 · 积木版',
-  sourceUrl:gameUrl,worlds:[],library:referenceLibrary(worlds)};
+  sourceUrl:gameUrl,worlds:[],library:referenceLibrary(curriculum)};
 const worker=await createNodeChecker();
 const check=makeProofChecker(worker.check);
 let index=0;
 try {
-  for(const [w,world] of worlds.entries()){
+  for(const [w,world] of curriculum.entries()){
     const ed=docs[world.id];
-    assert.equal(ed.levels.length,world.levels.length,world.id);
+    assert.equal(ed.levels.length,world.originalCount,world.id);
     const unit={id:world.id,title:ed.zh,description:ed.intro,prerequisites:world.prerequisites,
       editions:{en:{title:ed.en,description:ed.introEn}},levels:[]};
     for(const [i,source] of world.levels.entries()){
       const p=problems[index++];
       assert.equal(p.key,source.key);
       const proof=p.steps.join('\n');
-      const task={id:p.id,context:p.context,theoremHeader:p.theoremHeader,
-        statement:p.statement,prelude:p.prelude,withoutChoice:p.key==='10-6'};
+      const disabledTheorems=[...source.s.matchAll(/^DisabledTheorem (.+)$/gm)].flatMap(m=>m[1].trim().split(/\s+/));
+      const task={showProofTerm:true,disabledTheorems,id:p.id,context:p.context,theoremHeader:p.theoremHeader,
+        statement:p.statement,prelude:p.prelude,withoutChoice:['9-notNotEM','10-decidable','10-6'].includes(p.key)};
       const result=await check(task,proof,undefined,{steps:p.steps});
       assert.equal(result.completion,'proof',p.key+' '+result.message+' '+JSON.stringify(result.diagnostics));
       assert.equal(result.stepGoals.length,p.steps.length+1);
       assert.ok(result.stepGoals.slice(0,-1).every(goals=>goals?.length),p.key);
       const first=i===0;
-      const row=ed.levels[i];
+      const extra=source.extra;
+      const row=extra ? [extra.title[0],...['intro','reason','action','conclusion'].map(k=>extra[k][0]),
+        ...['intro','reason','action','conclusion'].map(k=>extra[k][1])] : ed.levels[source.sourceNumber-1];
       const zh=lesson(p,row,false), en=lesson(p,row,true);
+      if (extra) {
+        zh.title='补充 · '+zh.title;
+        en.title='Supplement · '+en.title;
+      }
+      const routes=solutions(p,zh,en);
+      for(const other of routes.slice(1)){
+        const answer=await check(task,other.proof,undefined,{steps:other.proof.split('\n')});
+        assert.equal(answer.completion,'proof',p.key+' '+other.proof+' '+JSON.stringify(answer.diagnostics));
+      }
       const blocks=palette(p,result.stepGoals);
       const rules=new Set(p.steps.filter(s=>s.startsWith('rw ')).flatMap(s=>
         s.match(/\b(?:zero_add|add_succ|succ_add|pred_comp_succ)\b/g)??[]));
@@ -120,10 +126,17 @@ try {
         const signature=raw.library.theorems.find(t=>t.name==='Nat.'+name)?.signature??'pred ∘ succ = id';
         return {name,declaration:name+' : '+signature};
       });
-      const level={priorTheorems,...task,...zh,editions:{en},blocks,composable:true,showTacticNames:true,
+      const tacticSamples=Object.fromEntries(blocks.map(b=>{
+        const op=b.code.split(' ')[0];
+        assert.ok(Object.hasOwn(samples,op),'Missing sample '+op);
+        return [op,samples[op]];
+      }));
+      const level={reviewIds:reviewIds(p.key),tacticSamples,priorTheorems,...task,...zh,editions:{en},blocks,composable:true,showTacticNames:'lean',projectPairs:true,
+        solutions:routes,fixtures:{valid:routes.map(r=>r.proof),invalid:[]},supplement:!!extra};
+      if (!extra) Object.assign(level,{
         sourceNotesOnly:true,originalLesson:original(p,source,world,ed),
-        sourceUrl:gameUrl.replace('/g/','/#/g/')+'/world/'+world.id+'/level/'+(i+1),
-        upstreamFile:source.path,upstreamTitle:p.title,fixtures:{valid:[proof],invalid:[]}};
+        sourceUrl:gameUrl.replace('/g/','/#/g/')+'/world/'+world.id+'/level/'+source.sourceNumber,
+        sourceKey:p.key,upstreamFile:source.path,upstreamTitle:p.title});
       if(first)level.readings=[{lang:'zh',title:ed.zh,body:ed.intro},{lang:'en',title:ed.en,body:ed.introEn}];
       unit.levels.push(level);
     }
@@ -131,16 +144,18 @@ try {
     console.log(w+1,world.id,unit.levels.length);
   }
 } finally {await worker.dispose();}
-assert.equal(index,158);
+assert.equal(index,158+extraCount);
 const base=await readFile('course/compiled.mjs','utf8');
-const combined=`import {levels as original} from './proofs.mjs';
+const combined=`import {learnerSupport} from './support.mjs';
+import {levels as original} from './proofs.mjs';
 import {levels as practice} from './practice.mjs';
-export const levels = [...original,...practice.map(l=>({...l,gameTitle:'热身 · Warm-up',
+export const levels = [...original.map(l=>({...l,learnerSupport})),...practice.map(l=>({...l,showProofTerm:true,showTacticNames:'lean',gameTitle:'热身 · Warm-up',
   courseTitle:'原创热身',editions:{en:{...l.editions.en,courseTitle:'Original warm-up'}}}))];
 export const sourceByLevel=new Map(levels.filter(l=>l.sourceUrl).map(l=>[l.id,l.sourceUrl]));
 `;
 const main=browserModule(raw);
 for(const folder of ['course','dist/course']) {
+  await copyFile('scripts/support.mjs',folder+'/support.mjs');
   await writeFile(folder+'/practice.mjs',base);
   await writeFile(folder+'/proofs.mjs',main);
   await writeFile(folder+'/compiled.mjs',combined);
