@@ -30,8 +30,8 @@ def third := lesson "warmup-3"
     apply f
     exact hp)
   #[.intro, .apply, .exact, .have]
-  "连接两个推论" "证明 P 能推出 R。先假设 P 成立，再从 R 倒推。" "假设的名字由你决定。选择 exact 的 g，再把 f 和假设放进嵌套插槽。" "这条证明把两个函数复合起来。"
-  "Chain two implications" "Assume P and work backwards from R." "Choose a name for the hypothesis. Select g in exact, then fill the nested slots with f and your hypothesis." "This proof composes two functions."
+  "连接两个推论" "证明 P 能推出 R。先假设 P 成立，再从 R 倒推。" "在 exact 菜单里悬停在 g 上，或点右侧箭头。再展开 f，最后选择你引入的假设。" "这条证明把两个函数复合起来。"
+  "Chain two implications" "Assume P and work backwards from R." "In the exact menu, hover over g or tap its arrow. Expand f the same way, then select the hypothesis you introduced." "This proof composes two functions."
 
 def branches := lesson "warmup-4"
   (challenge% (P Q : Prop) : (P → P) ∧ (Q → Q) := by

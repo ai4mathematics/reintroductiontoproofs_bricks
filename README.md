@@ -6,6 +6,12 @@
 
 This independent preview takes inspiration from Emily Riehl’s [Reintroduction to Proofs](https://adam.math.hhu.de/g/emilyriehl/reintroductiontoproofs). The six warm-ups are original exercises. The original game's levels are not included.
 
+## [第三关 · Chain two implications](https://ai4mathematics.github.io/reintroductiontoproofs_bricks/?level=warmup-3&lang=zh&mode=blocks)
+
+先用 `intro` 引入假设。在 `exact` 下拉菜单中，悬停在函数名上或点击右箭头展开参数。点名称直接选中，点积木内的参数可单独替换。按 Esc 取消。
+
+[Try level 3 in English](https://ai4mathematics.github.io/reintroductiontoproofs_bricks/?level=warmup-3&lang=en&mode=blocks). Introduce a hypothesis, then open the `exact` dropdown. Hover over a function or tap its arrow to fill arguments. Click a name to select it directly. Each argument can be edited independently. Escape cancels.
+
 ## Build
 
 With Node 24 and elan, run `npm ci && npm run build && node verify.mjs`. Publish the contents of dist/ with a .nojekyll file.
